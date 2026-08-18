@@ -450,7 +450,41 @@ the RX never ran. `CFG_RX_MODE` had accepted the invalid preset with
 `UCI_STATUS_OK`. Check `payload`/latency, not just the status bitmap — and do not
 trust `UCI_STATUS_OK` from a config command as proof the config is usable.
 
-### 8.6 Small ones
+### 8.6 `timeout_ms=0` means "wait forever" — a latent driver hang
+
+`wait_for_gpio(pin, level, timeout_ms=0)` loops with no exit condition, and
+`transmit_uci_command` defaulted to `timeout_ms=0`. Every vendor `uci_sniffer_*`
+command calls it without a timeout, so **any command sent while the device still has
+notifications pending blocks the process forever** — in `wait_for_gpio(INT_N, True, 0)`
+inside the pending-message drain, or `wait_for_gpio(RDY_N, False, 0)` right after.
+
+Fast RX mode hits this reliably, because it is by definition a continuous
+notification stream: tearing it down sends `stop fast RX` into a device that is still
+pushing frames. Symptom was a capture that printed all its frames and then never
+exited — `--count 4` reached at 0.246 s, then a hang that survived SIGTERM, needing
+SIGKILL. Ctrl-C had the same problem.
+
+That the vendor's `sniffer_stop_fast_rx_mode` drains three notifications with
+`wait_response(timeout_ms=2)` before sending the stop command is presumably a
+workaround for exactly this, but draining a fixed three is not enough when frames keep
+arriving.
+
+Fixed by giving `transmit_uci_command` a real default,
+`SPI_HANDSHAKE_TIMEOUT_MS = 200`. RDY_N and INT_N settle in microseconds, so a stall
+means something is wrong rather than slow, and a timeout returns a proper status
+instead of wedging. Teardown now completes in under a second: 1.3 s total for a
+`--count` run, 855 ms for Ctrl-C.
+
+Making timeouts actually reachable exposed a second latent bug: four error-return
+paths in `transmit_uci_command` / `receive_uci_message` return with **CS_N still
+asserted**, which wedges the following transaction. Those now release it first. This
+was previously unreachable in practice, because the paths that could return early
+either could not time out or were bounded at 10 ms.
+
+Worth remembering as a class of bug: an infinite default timeout does not just risk a
+hang, it also hides every error path behind it.
+
+### 8.7 Small ones
 
 - **No traffic in the room at first.** An initial full sweep — 4 channels × 16
   preamble codes × 2 SFDs — returned nothing at all, which is indistinguishable from

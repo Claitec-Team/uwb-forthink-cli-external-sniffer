@@ -5,6 +5,14 @@ from enum import IntEnum
 import nxp_crc
 from uci_port import *
 
+#  wait_for_gpio() treats timeout_ms=0 as "wait forever", which is never what a
+#  hardware handshake wants: RDY_N and INT_N settle in microseconds, so a stall means
+#  something is wrong rather than slow. transmit_uci_command() used to default to 0,
+#  which hangs the process for good whenever a command is sent while the device still
+#  has notifications pending, i.e. every time fast RX mode is torn down.
+SPI_HANDSHAKE_TIMEOUT_MS = 200
+
+
 class EnumFtdiGpio(IntEnum):
     FTDI_GPIO_RDY_N = 0
     FTDI_GPIO_INT_N = 1
@@ -158,7 +166,8 @@ class Ft4222hDevice(UCIDevice):
                 if (current_gpio_level == gpio_level):
                     return EnumUCIPortStatus.UCI_PORT_STATUS_OK
 
-    def transmit_uci_command(self, input_command, append_crc=False, timeout_ms=0) -> UCIPortResult:
+    def transmit_uci_command(self, input_command, append_crc=False,
+                             timeout_ms=SPI_HANDSHAKE_TIMEOUT_MS) -> UCIPortResult:
         command = list(input_command)
         target_miso_bytes = []
         status = EnumUCIPortStatus.UCI_PORT_STATUS_UNDEF
@@ -192,6 +201,8 @@ class Ft4222hDevice(UCIDevice):
         #wait for RDY_N to go low
         status = self.wait_for_gpio(EnumFtdiGpio.FTDI_GPIO_RDY_N, False, timeout_ms)
         if status is not EnumUCIPortStatus.UCI_PORT_STATUS_OK:
+            #release CS_N, otherwise the aborted transaction wedges the next one
+            self.set_cs_n(True)
             return UCIPortResult(status, list(target_miso_bytes), is_crc_valid)
         #clock out the data to the device over SPI (SCLK + MOSI lines)
         # target_miso_bytes is the data returned by the device over MISO line during command transmission
@@ -218,6 +229,7 @@ class Ft4222hDevice(UCIDevice):
             header = self.ftdi_spi_interface.spiMaster_SingleReadWrite(data = bytes([0x00] * 5), isEndTransaction=False)
             if header is None or len(header) < 5:
                 status = EnumUCIPortStatus.UCI_PORT_STATUS_ERR_GENERAL
+                self.set_cs_n(gpio_level=True)
                 return UCIPortResult(status, list(uci_frame), is_crc_valid)
             #identify payload length to receive (two bytes)
             payload_length = header[4] +  (header[3] << 8)
@@ -232,6 +244,7 @@ class Ft4222hDevice(UCIDevice):
             header = self.ftdi_spi_interface.spiMaster_SingleReadWrite(data=bytes([0x00] * 4), isEndTransaction=False)
             if header is None or len(header) < 4:
                 status = EnumUCIPortStatus.UCI_PORT_STATUS_ERR_GENERAL
+                self.set_cs_n(gpio_level=True)
                 return UCIPortResult(status, list(uci_frame), is_crc_valid)
             # identify payload length to receive (two bytes)
             payload_length = header[3] + (header[2] << 8)
@@ -243,6 +256,8 @@ class Ft4222hDevice(UCIDevice):
         #wait for INT_N to go high: Tx done from Slave
         status = self.wait_for_gpio(EnumFtdiGpio.FTDI_GPIO_INT_N, True, timeout_ms)
         if status is not EnumUCIPortStatus.UCI_PORT_STATUS_OK:
+            #release CS_N, otherwise the aborted transaction wedges the next one
+            self.set_cs_n(gpio_level=True)
             return UCIPortResult(status, list(uci_frame), is_crc_valid)
         #put CS_N to high to stop transmission
         self.set_cs_n(gpio_level=True)
