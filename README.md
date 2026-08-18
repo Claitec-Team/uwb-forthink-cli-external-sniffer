@@ -1,4 +1,18 @@
-# python-sniffer
+# uwb-forthink-cli-external-sniffer
+
+A fork of [forthink-xyz/python-sniffer](https://github.com/forthink-xyz/python-sniffer)
+that adds a command line UWB capture tool needing no Wireshark and no extcap plugin,
+along with the device's fast RX mode that upstream does not implement.
+
+See [section 2.4](#24-uwb_capture) for the capture tool,
+[section 2.5](#25-phy_probe) for finding an unknown transmitter's parameters, and
+[doc/uwb-capture-research.md](doc/uwb-capture-research.md) for how the fast RX mode
+protocol was recovered, what is verified against hardware, and the wrong turns taken
+along the way.
+
+Everything below this line is upstream's documentation, extended in place.
+
+---
 
 ## 1. Introduction
 A beginner-friendly python library for uwb dongle sniffer.
