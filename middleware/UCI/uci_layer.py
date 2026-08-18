@@ -27,7 +27,10 @@ class UCILayer():
         self.register_response_callback(EnumUciGid.UWB_SNIFFER_GID.value, EnumSnifferOid.SNIFFER_GET_RANGING_STATUS_OID.value, uci_sniffer_get_ranging_status_rsp_callback)
         self.register_response_callback(EnumUciGid.UWB_SNIFFER_GID.value, EnumSnifferOid.SNIFFER_GET_RANGING_RESULT_OID.value, uci_sniffer_get_ranging_result_rsp_callback)
         self.register_response_callback(EnumUciGid.UWB_SNIFFER_GID.value, EnumSnifferOid.SNIFFER_GET_PAYLOAD_OID.value, uci_sniffer_get_payload_rsp_callback)
-        
+        ## 0xA - forthink vendor group
+        self.register_response_callback(EnumUciGid.FORTHINK_VENDOR_GID.value, EnumSnifferOid.SNIFFER_GET_SERIAL_NUM.value, uci_sniffer_get_serial_num_rsp_callback)
+        self.register_response_callback(EnumUciGid.FORTHINK_VENDOR_GID.value, EnumSnifferOid.SNIFFER_FAST_RX_MODE_OID.value, uci_sniffer_fast_rx_mode_rsp_callback)
+        self.register_notification_callback(EnumUciGid.FORTHINK_VENDOR_GID.value, EnumSnifferOid.SNIFFER_FAST_RX_MODE_OID.value, uci_sniffer_fast_rx_mode_ntf_callback)
 
     def register_response_callback(self, gid: int, oid: int, callback):
         '''
@@ -98,6 +101,21 @@ class UCILayer():
                             EnumSnifferOid.SNIFFER_START_RX_MODE_OID.value, 0, [])
         return self.device.transmit_uci_command(msg.to_byte_stream())
     
+    def uci_sniffer_start_fast_rx_mode(self):
+        msg = UciMessage(EnumUciMessageType.UCI_MT_COMMAND, 0, EnumUciGid.FORTHINK_VENDOR_GID.value, 0,
+                            EnumSnifferOid.SNIFFER_FAST_RX_MODE_OID.value, 2, [0, 1])
+        return self.device.transmit_uci_command(msg.to_byte_stream())
+
+    def uci_sniffer_stop_fast_rx_mode(self):
+        msg = UciMessage(EnumUciMessageType.UCI_MT_COMMAND, 0, EnumUciGid.FORTHINK_VENDOR_GID.value, 0,
+                            EnumSnifferOid.SNIFFER_FAST_RX_MODE_OID.value, 2, [1, 1])
+        return self.device.transmit_uci_command(msg.to_byte_stream())
+
+    def uci_sniffer_get_uid(self):
+        msg = UciMessage(EnumUciMessageType.UCI_MT_COMMAND, 0, EnumUciGid.FORTHINK_VENDOR_GID.value, 0,
+                            EnumSnifferOid.SNIFFER_GET_SERIAL_NUM.value, 0, [])
+        return self.device.transmit_uci_command(msg.to_byte_stream())
+
     def uci_sniffer_cfg_tx_mode(self, cfg: list[int]):
         buf = []
         buf += cfg

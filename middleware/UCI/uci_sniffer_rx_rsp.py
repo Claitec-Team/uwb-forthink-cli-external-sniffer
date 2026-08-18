@@ -129,6 +129,121 @@ class SnifferRxResult():
             + f"     payload_len: {self.payload_len}\n" \
             + f"         payload: {payload_str}\n"
     
+#  RSSI registers are log2 based, one LSB is 10 * log10(2) / scale dBm
+RSSI_SCALE_Q9 = 512          # mp_rssi / fp_rssi
+RSSI_SCALE_Q25 = 2 ** 25     # noise / detection threshold / overall rssi
+
+#  The device RX timestamp is a 32-bit counter clocked at 124.8 MHz (8.0128 ns),
+#  so it wraps every 2**32 * 8.0128 ns. Expressed in microseconds:
+FAST_RX_TIMESTAMP_WRAP_US = 34414713.9493888
+FAST_RX_TIMESTAMP_WRAP_SEC = FAST_RX_TIMESTAMP_WRAP_US / 1e6
+
+FAST_RX_MODE_RX = 0          # rx_mode value carrying a received frame
+
+
+class SnifferFastRxResult():
+    '''
+        SNIFFER_FAST_RX_MODE notification (GID 0x0A, OID 0x3A).
+
+        In fast RX mode the device streams one notification per received frame
+        instead of answering one START_RX_MODE command per frame.
+    '''
+
+    def __init__(self, status, rx_status, fp_check, fo_idx, time_offset, mp_idx, mp_rssi,
+                 fp_idx, fp_rssi, n_rssi, detection_threshold_rssi, overall_rssi,
+                 timestamp, payload_len, payload):
+        self.status = status
+        self.rx_status = rx_status
+        self.fp_check = fp_check
+        self.fo_idx = fo_idx
+        self.time_offset = time_offset
+        self.mp_idx = mp_idx
+        self.mp_rssi = mp_rssi
+        self.fp_idx = fp_idx
+        self.fp_rssi = fp_rssi
+        self.n_rssi = n_rssi
+        self.detection_threshold_rssi = detection_threshold_rssi
+        self.overall_rssi = overall_rssi
+        self.timestamp = timestamp   # microseconds, wraps at FAST_RX_TIMESTAMP_WRAP_US
+        self.payload_len = payload_len
+        self.payload = payload
+
+    @staticmethod
+    def from_bytes(byte_stream):
+        if not isinstance(byte_stream, bytes):
+            byte_stream = bytes(byte_stream)
+        status = struct.unpack("<B", byte_stream[0:1])[0]
+        rx_mode = struct.unpack("<B", byte_stream[4:5])[0]
+        rx_status = struct.unpack("<H", byte_stream[5:7])[0]
+        fp_check = struct.unpack("<I", byte_stream[7:11])[0] & 0x01
+        if status == EnumUciStatus.UCI_STATUS_OK.value and rx_mode == FAST_RX_MODE_RX:
+            fo_idx = struct.unpack("<I", byte_stream[15:19])[0]
+            time_offset = struct.unpack("<i", byte_stream[19:23])[0]
+            time_offset /= 32768
+            mp_idx = struct.unpack("<H", byte_stream[23:25])[0]
+            mp_rssi = struct.unpack("<h", byte_stream[25:27])[0]
+            mp_rssi *= 10 * math.log10(2) / RSSI_SCALE_Q9
+            fp_idx = struct.unpack("<H", byte_stream[27:29])[0]
+            fp_rssi = struct.unpack("<h", byte_stream[29:31])[0]
+            fp_rssi *= 10 * math.log10(2) / RSSI_SCALE_Q9
+            n_rssi = struct.unpack("<i", byte_stream[31:35])[0]
+            n_rssi *= 10 * math.log10(2) / RSSI_SCALE_Q25
+            detection_threshold_rssi = struct.unpack("<i", byte_stream[35:39])[0]
+            detection_threshold_rssi *= 10 * math.log10(2) / RSSI_SCALE_Q25
+            overall_rssi = struct.unpack("<i", byte_stream[43:47])[0]
+            overall_rssi *= 10 * math.log10(2) / RSSI_SCALE_Q25
+            timestamp_low = struct.unpack("<I", byte_stream[47:51])[0]
+            timestamp_high = struct.unpack("<I", byte_stream[51:55])[0]
+            # low counter is in 15.65 ps ticks, high counter in 8.0128 ns ticks
+            timestamp = timestamp_low * 15.65 / 1e6 + timestamp_high * 8.0128 / 1e3
+            payload_len = struct.unpack("<B", byte_stream[55:56])[0]
+            if payload_len > 0:
+                payload = byte_stream[56:56 + payload_len]
+            else:
+                payload = None
+        else:
+            fp_check = None
+            fo_idx = None
+            time_offset = None
+            mp_idx = None
+            mp_rssi = None
+            fp_idx = None
+            fp_rssi = None
+            n_rssi = None
+            detection_threshold_rssi = None
+            overall_rssi = None
+            timestamp = None
+            payload_len = None
+            payload = None
+        return SnifferFastRxResult(status, rx_status, fp_check, fo_idx, time_offset,
+                                   mp_idx, mp_rssi, fp_idx, fp_rssi, n_rssi,
+                                   detection_threshold_rssi, overall_rssi, timestamp,
+                                   payload_len, payload)
+
+    def __str__(self) -> str:
+        rx_status_str = get_trx_bitmap_str(self.rx_status)
+        if self.payload_len is None:
+            return f" FAST_RX_RESULT:\n" \
+                + f"            status: {EnumUciStatus(self.status).name}\n" \
+                + f"         rx_status: {rx_status_str}\n"
+        payload_str = ', '.join([f'0x{byte:02x}' for byte in self.payload]) if self.payload else None
+        return f" FAST_RX_RESULT:\n" \
+            + f"            status: {EnumUciStatus(self.status).name}\n" \
+            + f"         rx_status: {rx_status_str}\n" \
+            + f"            fo_idx: {self.fo_idx}\n" \
+            + f"       time_offset: {self.time_offset:{'.2f'}} ns\n" \
+            + f"            mp_idx: {self.mp_idx}\n" \
+            + f"           mp_rssi: {self.mp_rssi:{'.2f'}} dBm\n" \
+            + f"            fp_idx: {self.fp_idx}\n" \
+            + f"           fp_rssi: {self.fp_rssi:{'.2f'}} dBm\n" \
+            + f"            n_rssi: {self.n_rssi:{'.2f'}} dBm\n" \
+            + f"det_threshold_rssi: {self.detection_threshold_rssi:{'.2f'}} dBm\n" \
+            + f"      overall_rssi: {self.overall_rssi:{'.2f'}} dBm\n" \
+            + f"         timestamp: {self.timestamp:{'.8f'}} us\n" \
+            + f"       payload_len: {self.payload_len}\n" \
+            + f"           payload: {payload_str}\n"
+
+
 class SnifferTxResult():
     def __init__(self, status, tx_status):
         self.status = status

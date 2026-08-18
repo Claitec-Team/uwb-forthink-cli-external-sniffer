@@ -29,9 +29,11 @@ class Ft4222hDeviceManager:
             device_info = ft4222.getDeviceInfoDetail(i, False)
             #here, the function filters FTDI devices for ID 67330076 to only provide FT4222 FTDI IC's,
             #then only the SPI interface (FT4222 A) is returned to the caller
-            #if device_info['id'] == 67330076 and device_info['serial'] == b'A':
+            #on Linux the 'serial' field comes back empty; the interface letter is only
+            #present in 'description' (b'FT4222 A' / b'FT4222 B'), so prefer that
             # 'A' ASCII == 65
-            if device_info['id'] == 67330076 and device_info['serial'][-1] == 65:
+            interface_id = device_info['description'] or device_info['serial']
+            if device_info['id'] == 67330076 and interface_id[-1:] == b'A':
                 device_locations.append(device_info['location'])
         return device_locations
 

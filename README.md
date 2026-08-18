@@ -60,6 +60,55 @@ The sniffer_listener_sequence example shows how to use the sniffer to listen int
 
  - `apps\sniffer\3_sniffer_listener_sequence`, When the example runs, it listens for a series of UWB frames based on pre-configured sequence information. You can control the interval between frames and the timeout time of each frame.
 
+### 2.4 uwb_capture
+
+`apps/sniffer/4_uwb_capture.py` is a standalone capture tool. Unlike the Wireshark
+extcap plugin it needs no Wireshark installation, no plugin in the extcap folder and
+no profile: it prints frames as text, or writes a libpcap stream you can open later
+or pipe into Wireshark live.
+
+It uses the device's **fast RX mode**, in which the dongle receives on its own and
+pushes one notification per frame, rather than the one-command-per-frame polling the
+listener examples above do.
+
+```bash
+# list the attached dongles and their UIDs
+python apps/sniffer/4_uwb_capture.py --list
+
+# readable text, one line per frame
+python apps/sniffer/4_uwb_capture.py --channel 9 --preamble 9 --sfd 0
+
+# write a pcap file
+python apps/sniffer/4_uwb_capture.py --channel 5 --preamble 10 --sfd 2 -w capture.pcap
+
+# live dissection, without installing the extcap plugin
+python apps/sniffer/4_uwb_capture.py -w - --quiet | wireshark -k -i -
+
+# same, but with per frame RSSI and channel as dissectable Wireshark fields
+python apps/sniffer/4_uwb_capture.py -w - --tap --quiet | tshark -r -
+```
+
+Frames are written as `LINKTYPE_IEEE802_15_4_NOFCS` (230), since the dongle reports
+the MPDU without an FCS. With `--tap` the link type becomes
+`LINKTYPE_IEEE802_15_4_TAP` (283) instead, which additionally carries the RSSI and
+channel of each frame as metadata TLVs.
+
+Use `-w -` together with `--quiet` when piping: the pcap goes to stdout while all
+logging and the per frame text go to stderr, so the stream stays clean.
+
+**Parameters must match the transmitter exactly.** The dongle is a single-PHY
+listener: it hears only the one channel / preamble / SFD combination it is configured
+for, there is no promiscuous mode. Reading nothing usually means the parameters are
+wrong rather than that the tool is broken.
+
+`apps/sniffer/test_fast_rx_offline.py` checks the notification parser and the pcap
+writer without a dongle attached, and additionally asks `tshark` to dissect the
+generated pcap when tshark is installed:
+
+```bash
+python apps/sniffer/test_fast_rx_offline.py
+```
+
 ## 3. drivers
 
 The hardware driver interface to operate the UWB hardware. The UWB Dongle use the FT4222h to support the 6-wire SPI FiRa-UCI.
@@ -74,6 +123,7 @@ The UCI Layer, to support FiRa-UCI Generic interface, support the FiRa-UCI Gener
 
 - `SnifferDevice.py`, support the `SnifferDevice` and `SnifferParam` for the sniffer application.'
 - `SnifferRegionParams.py`, the Sniffer params in Enum.
+- `Pcap.py`, writes captured frames as a libpcap stream Wireshark can dissect.
 
 ## 5. How to use the Library 
 
@@ -91,9 +141,23 @@ if install slow, use the tsinghua source:
 
 The Python version : Python 3.11.3
 
+On Linux the FT4222 library also has to be present system wide, the `ft4222` python
+package only wraps it. Download the D2XX / FT4222 library from
+[ftdichip](https://ftdichip.com/drivers/d2xx-drivers/) and install `libft4222.so` into
+`/usr/lib`. To use the dongle without root, give the device world access via udev, for
+example in `/etc/udev/rules.d/ft4222.rules`:
+
+```
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="601c", MODE="0666"
+```
+
 ### 5.2 set the PYTHONPATH in .env
 
 In our application, the drivers and middleware libraries already added to the `.env` file, which can be well supported by the Visual Studio Code default configuration.
+
+`apps/sniffer/4_uwb_capture.py` and `apps/sniffer/test_fast_rx_offline.py` add the
+library folders to `sys.path` themselves, so they can be run directly from a shell
+without PYTHONPATH being set.
 
 ### 5.3 run the apps
 

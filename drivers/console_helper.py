@@ -9,30 +9,56 @@
                        All rights reserved
 """
 
-import colorama 
+import colorama
+import sys
 import traceback
 
 from math import ceil
 
 colorama.init()
 
+#  Log destination and gate. Defaults keep the original behaviour (stdout, on).
+#  Set the stream to sys.stderr when stdout carries binary data such as a pcap
+#  stream, and disable logging entirely for a quiet capture.
+_log_stream = None
+_log_enabled = True
+
+def set_log_stream(stream):
+    '''
+    Redirect all log_* output to the given stream. None restores stdout.
+    '''
+    global _log_stream
+    _log_stream = stream
+
+def set_log_enabled(enabled: bool):
+    '''
+    Enable or disable all log_* output.
+    '''
+    global _log_enabled
+    _log_enabled = enabled
+
+def _log(message):
+    if not _log_enabled:
+        return
+    print(message, file=_log_stream if _log_stream is not None else sys.stdout)
+
 def log_i(info):
-    print(colorama.Fore.GREEN + '[dbg/I] '+ info + colorama.Fore.RESET)
+    _log(colorama.Fore.GREEN + '[dbg/I] '+ info + colorama.Fore.RESET)
 
 def log_d(info):
-    print(colorama.Fore.CYAN + '[dbg/D] ' + info + colorama.Fore.RESET)
+    _log(colorama.Fore.CYAN + '[dbg/D] ' + info + colorama.Fore.RESET)
 
 def log_w(warn):
-    print(colorama.Fore.YELLOW + '[dbg/W] ' + warn + colorama.Fore.RESET)
+    _log(colorama.Fore.YELLOW + '[dbg/W] ' + warn + colorama.Fore.RESET)
 
 def log_p(lg):
-    print(colorama.Fore.WHITE + '[dbg/P] ' + lg + colorama.Fore.RESET)
+    _log(colorama.Fore.WHITE + '[dbg/P] ' + lg + colorama.Fore.RESET)
 
 def log_e(err):
     frame_info = traceback.extract_stack()[-2]
     filename = frame_info.filename
     lineno = frame_info.lineno
-    print(colorama.Fore.RED + f'[dbg/E] {filename}:{lineno} {err}' + colorama.Fore.RESET)
+    _log(colorama.Fore.RED + f'[dbg/E] {filename}:{lineno} {err}' + colorama.Fore.RESET)
 
 
 def as_hex(input: int | list[int] | list[list[int]], uppercase = True, prepend_bytes: int = 0) -> str:

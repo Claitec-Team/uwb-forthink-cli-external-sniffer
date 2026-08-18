@@ -173,8 +173,13 @@ class EnumSnifferOid(IntEnum):
     SNIFFER_GET_FIRST_PATH_INFO_OID = 0x39
     SNIFFER_STORE_RANGING_APP_SETTINGS_OID = 0x3A
     SNIFFER_CLEAR_RANGING_APP_SETTINGS_OID = 0x3B
-    
-    
+
+    # Opcodes below live on the FORTHINK_VENDOR_GID (0x0A), so their numeric
+    # values may repeat opcodes of the sniffer group above.
+    SNIFFER_GET_SERIAL_NUM = 0x30
+    SNIFFER_FAST_RX_MODE_OID = 0x3A
+
+
 class InvalidFormatError(Exception):
     def __init__(self, input: str = ""):
         message = "Error, invalid format! " + input

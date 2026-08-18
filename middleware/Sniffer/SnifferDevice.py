@@ -26,6 +26,14 @@ class SnifferParam():
         self.tx_num = 5
         self.tx_interval = 10000
 
+    def set_channel(self, channel: int):
+        '''
+            channel: 5, 6, 8, 9
+        '''
+        if channel not in (5, 6, 8, 9):
+            raise ValueError('Invalid value for channel. Must be 5, 6, 8, or 9')
+        self.channel_id = channel
+
     def set_tx_power(self, dbm: int):
         '''
             TX power (-12 ~ 14 dBm)
@@ -134,6 +142,45 @@ class SnifferDevice(UCILayer):
         self.uci_sniffer_start_rx_mode()
 
         result = self.wait_response(timeout_ms=17000)
+
+        return result
+
+    def sniffer_start_fast_rx_mode(self):
+        '''
+            start sniffer fast rx mode: the device keeps receiving on its own and
+            pushes one notification per frame until stopped
+        '''
+        self.uci_sniffer_start_fast_rx_mode()
+
+        result = self.wait_response(timeout_ms=200)
+
+        return result
+
+    def sniffer_fast_rx_mode_run(self, timeout_ms=3000):
+        '''
+            read the next frame notification pushed by the fast rx mode
+        '''
+        return self.wait_response(timeout_ms=timeout_ms)
+
+    def sniffer_stop_fast_rx_mode(self):
+        '''
+            stop sniffer fast rx mode, draining notifications still in flight first
+        '''
+        for _ in range(3):
+            self.wait_response(timeout_ms=2)
+        self.uci_sniffer_stop_fast_rx_mode()
+
+        result = self.wait_response(timeout_ms=200)
+
+        return result
+
+    def sniffer_get_uid(self):
+        '''
+            get the device UWB device ID (UID)
+        '''
+        self.uci_sniffer_get_uid()
+
+        result = self.wait_response(timeout_ms=200)
 
         return result
 
