@@ -109,6 +109,32 @@ generated pcap when tshark is installed:
 python apps/sniffer/test_fast_rx_offline.py
 ```
 
+### 2.5 phy_probe
+
+`apps/sniffer/5_phy_probe.py` finds the parameters of an unknown transmitter, which
+is the prerequisite for capturing it. Fast RX mode is a poor search tool because it
+only tells you whether a frame decoded; this probe uses the regular RX mode, which
+reports per attempt *how far* the reception got — no preamble, preamble but no SFD,
+SFD but failed PHR decode, or a full frame.
+
+```bash
+# sweep every channel and preamble code, both SFDs
+python apps/sniffer/5_phy_probe.py
+
+# concentrate on one preamble code across all channels, with negative controls
+python apps/sniffer/5_phy_probe.py --preambles 10 --controls
+```
+
+Read the outcome gradient, and be careful: **preamble detection does not identify the
+channel.** A strong transmitter using the same preamble code on a different channel
+triggers preamble detection off channel, because UWB pulses are wideband. Only a full
+decode identifies the channel. `--controls` adds a different preamble code on the same
+channels so you can tell a real signal from the correlator firing on noise.
+
+See [doc/uwb-capture-research.md](doc/uwb-capture-research.md) for the protocol
+details behind fast RX mode, how they were recovered, and the mistakes made along the
+way.
+
 ## 3. drivers
 
 The hardware driver interface to operate the UWB hardware. The UWB Dongle use the FT4222h to support the 6-wire SPI FiRa-UCI.
@@ -124,6 +150,12 @@ The UCI Layer, to support FiRa-UCI Generic interface, support the FiRa-UCI Gener
 - `SnifferDevice.py`, support the `SnifferDevice` and `SnifferParam` for the sniffer application.'
 - `SnifferRegionParams.py`, the Sniffer params in Enum.
 - `Pcap.py`, writes captured frames as a libpcap stream Wireshark can dissect.
+
+## 4.3 tools
+
+- `tools/pyinstaller_extract.py`, recovers the bundled modules from a PyInstaller
+  executable. Used to read the fast RX mode protocol out of the vendor's extcap
+  plugin; see [doc/uwb-capture-research.md](doc/uwb-capture-research.md).
 
 ## 5. How to use the Library 
 
