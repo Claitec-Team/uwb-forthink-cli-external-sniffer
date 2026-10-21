@@ -168,6 +168,37 @@ See [doc/uwb-capture-research.md](doc/uwb-capture-research.md) for the protocol
 details behind fast RX mode, how they were recovered, and the mistakes made along the
 way.
 
+### 2.7 sniffer_decoder
+
+`apps/sniffer/7_sniffer_decoder.py` prints one line per UWB message, naming the
+message type and the interesting fields, for a FiRa ranging session.
+
+```bash
+# message type, sender and clear header fields for every frame (no key needed)
+python apps/sniffer/7_sniffer_decoder.py --channel 9 --preamble 10 --sfd 2
+
+# additionally decrypt the SP0 payloads (control, report, result)
+python apps/sniffer/7_sniffer_decoder.py --decrypt --session-id 42 --multi-node 1
+```
+
+The message **type** is taken from the slot the frame occupies in the deferred
+DS-TWR round (control, poll, response, final, report, result in slots 0..5), so
+it is reported for every frame, including the STS-only SP3 ranging frames that
+carry no payload. The clear-text header fields (session id, per-slot STS index,
+destination) are read directly.
+
+With `--decrypt`, the Static STS keys are recomputed from the session
+configuration you pass. This needs no secret: in Static STS mode the session key
+is a published constant and everything else is derived from the configuration
+(see [middleware/Sniffer/FiraDecoder.py](middleware/Sniffer/FiraDecoder.py)). The
+derivation is verified against the FiRa MAC specification's own reference values
+and against hardware (the computed `phyStsIndexInit` matches the STS index the
+devices put on air). Decrypting an SP0 payload additionally needs the CCM* nonce
+source address of the sending device, passed with `--controller-src` /
+`--controlee-src`; the Qorvo QM parts tested here do not expose it and it is not
+the configured short MAC address, so without it the line shows the type and
+header marked `enc`. `--decrypt` requires the `cryptography` package.
+
 ## 3. drivers
 
 The hardware driver interface to operate the UWB hardware. The UWB Dongle use the FT4222h to support the 6-wire SPI FiRa-UCI.
