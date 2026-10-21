@@ -145,6 +145,25 @@ triggers preamble detection off channel, because UWB pulses are wideband. Only a
 decode identifies the channel. `--controls` adds a different preamble code on the same
 channels so you can tell a real signal from the correlator firing on noise.
 
+### 2.6 sniffer_listener_fast
+
+`apps/sniffer/6_sniffer_listener_fast.py` is `1_sniffer_listener.py` in fast RX mode,
+for looking at ranging traffic. It prints every notification, including frames that
+failed to decode, with the gap since the previous one on the host clock and on the
+device clock, the RSSI, and the decoded IEEE 802.15.4 frame control field.
+
+```bash
+# defaults match a FiRa session on channel 9, preamble 10, SFD 2
+python apps/sniffer/6_sniffer_listener_fast.py
+python apps/sniffer/6_sniffer_listener_fast.py --channel 9 --preamble 9 --sfd 0 -c 100
+```
+
+During FiRa ranging, expect `RX_SECDED_DECODE_FAILURE` / `RX_RS_DECODE_FAILURE` on
+the poll, response and final. Those are SP3 frames with no PHR and no payload, so
+there is nothing to decode. Their timing and RSSI still show which device sent them.
+Use this script rather than `1_sniffer_listener.py` for anything timing-related: the
+single-shot listener misses any frame that follows another by 2 ms.
+
 See [doc/uwb-capture-research.md](doc/uwb-capture-research.md) for the protocol
 details behind fast RX mode, how they were recovered, and the mistakes made along the
 way.

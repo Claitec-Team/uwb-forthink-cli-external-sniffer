@@ -7,6 +7,9 @@ Everything below was established on Linux (Arch, kernel 7.1) with one Forthink U
 Dongle Sniffer, UID `d1238690`, `libft4222.so.1.4.4.232`, CPython 3.11.15,
 `ft4222==1.13.0`, Wireshark/tshark 4.7.2.
 
+§6.2 and §7.3 add two known FiRa transmitters: a QM35825DK (`fira_360_aoa`) and a
+QM33120 (UCI/MAC 2.0.0, `run_fira_twr`).
+
 Conclusions are marked as **verified on hardware**, **verified offline** or
 **unverified**. Section 8 lists the wrong turns, because several of them are easy to
 repeat.
@@ -30,6 +33,11 @@ repeat.
   channel / preamble code / SFD combination it is configured for. There is no
   promiscuous mode, and finding an unknown transmitter is the hardest part of using
   this hardware.
+- **Most of a FiRa ranging round cannot be decoded, by design.** The poll, response
+  and final are SP3 frames: preamble, SFD and STS, with no PHR and no payload. The
+  dongle detects them and reports `RX_SECDED_DECODE_FAILURE` /
+  `RX_RS_DECODE_FAILURE`. Only the SP0 control and report messages decode, and their
+  payloads are encrypted (§6.2, §7.3).
 
 ---
 
@@ -139,6 +147,12 @@ Note the two different RSSI scalings: `mp_rssi`/`fp_rssi` are Q9 (`/512`), the o
 three are Q25 (`/2²⁵`). Getting these mixed up yields plausible-looking but wrong
 dBm values.
 
+A failed reception arrives as a **56-byte** notification with the same layout:
+`rx_mode = 0`, a non-zero `rx_status`, `payload_len = 0`, and the measurement block
+(RSSI, path indices, timestamp) filled in. So a frame that fails to decode still has
+a time and a level. **Verified on hardware**: the timestamps of failed frames fall on
+the same 2 ms slot grid as the decoded frames around them (§6.2).
+
 ### 3.3 Timestamps — **verified on hardware**
 
 ```
@@ -202,7 +216,9 @@ So **only even presets are valid RX configurations**; odd/high ones are no-ops. 
 config command accepts them (`UCI_STATUS_OK`) and then simply does not receive — see
 the trap in §8.5.
 
-What 0x00 and 0x02 actually configure was not determined. There is no exposed knob
+What 0x00 and 0x02 actually configure was not determined. They do detect a
+channel 9 / BPRF 6.81 Mbps transmitter, but fail to decode every one of its frames,
+including the ones 0x06 decodes (§7.3). There is no exposed knob
 for PHR mode, which matters for §7.2.
 
 ### 3.6 Opcode numbering gotcha
@@ -312,9 +328,60 @@ so position-local ciphertext variation implies the same keystream — hence the 
 nonce — is reused frame to frame, which is consistent with the observed Frame Counter
 Suppression. Not investigated further; noted because it is unusual.
 
+The frames are also byte-identical **across sessions**. Two separate 5 s QM35825
+sessions on 2026-10-21, one of them with `--dis-encryption` (§7.3), produced the same
+67-byte control messages in the same order, counter values included.
+
 Payload decryption needs the session key (Vupper64 + session ID, normally exchanged
 out-of-band over BLE), so contents stay opaque. This is expected and matches the
 vendor documentation.
+
+### 6.2 A full FiRa ranging round — **verified on hardware**
+
+Two known transmitters, both under a metre from the sniffer, on 2026-10-21:
+
+- **Controller:** QM35825DK, `fira_360_aoa -r --node onetomany`. Its defaults are
+  channel 9, preamble code 10, SFD 2, BPRF 6.81 Mbps, 64-symbol preamble,
+  `--frame sp3`, static STS, deferred DS-TWR, `--slot-span 2400`, 200 ms rounds.
+- **Controlee:** QM33120 (UCI/MAC 2.0.0), `run_fira_twr --controlee --node onetomany`
+  with the same defaults. It sat closer to the sniffer than the controller.
+
+The pair ranged normally (about 106 cm). `apps/sniffer/6_sniffer_listener_fast.py`
+captured 45 rounds. Every round sits on a **2.000 ms** grid of the sniffer's device
+clock, which is the 2400 RSTU slot:
+
+| Slot | Time | Sender | Message | Frame | What the sniffer reports |
+|---|---|---|---|---|---|
+| 0 | 0 ms | controller, −73 dBm | Control Message | SP0 | 67 B, decodes, encrypted |
+| 1 | 2 ms | controller, −73 dBm | Poll (RIM) | SP3 | always fails |
+| 2 | 4 ms | controlee, −56 dBm | Response (RRM) | SP3 | always fails |
+| 3 | 6 ms | controller, −73 dBm | Final (RFM) | SP3 | always fails |
+| 4 | 8 ms | controller, −73 dBm | Measurement Report | SP0 | 57 B, decodes, encrypted |
+| 5 | 10 ms | controlee, −56 dBm | probably the result report (RRRM) | SP0 | 49 B, decodes, encrypted |
+
+The sender column is measured. The two devices were at different distances, so RSSI
+tells them apart. The message names for slots 0–4 come from the FiRa deferred DS-TWR
+layout (FiRa MAC 2.0 §5.9), which
+`~/aio/DW3_QM33_SDK/QM33_QM35825_Interop_Investigation.md` §7.1 maps out from the
+device side. Slot 5 is not in that table; "result report" is a guess from the
+`rrrm` round-control flag.
+
+What the round shows:
+
+- **The failures are not a weak link.** Slot 2 fails at −56 dBm, 17 dB stronger than
+  the controller frames that decode.
+- **SECDED and RS failures mix in the same slot from round to round.** That fits
+  reading STS chips as if they were a PHR. Usually the SECDED check rejects the
+  "PHR". When it passes by chance, the payload decode that follows fails.
+- **Rarely, noise passes both checks.** One SP1 run produced a 68-byte "frame" with
+  FCF `0x0a4c` (frame type 4, reserved) in slot 1. An earlier single-shot capture had
+  a 26-byte one with FCF `0x9184`. A decode in a ranging slot with a nonsensical FCF
+  is garbage.
+- **The controller polls every round, even with no controlee.** Run alone, it sent
+  the slot-1 poll in 40 of 42 rounds, each reported as a failure. See §8.8 for why
+  this once looked otherwise.
+- **Fast RX mode drops some frames.** Slot 1 was reported in 37 of 45 rounds here.
+  Some slots are simply missing from some rounds.
 
 ---
 
@@ -339,12 +406,49 @@ best that was ever seen on channel 5 was `RS_DECODE_FAILURE` / `SECDED_DECODE_FA
 rather than the tag. Treat non-802.15.4z PHYs as unsupported through this code path
 until proven otherwise.
 
-### 7.3 Other
+### 7.3 FiRa ranging frames cannot be decoded — **verified on hardware**
+
+The poll, response and final of a FiRa round carry the timestamps that ranging is
+built on, and this dongle cannot decode any of them. Every route tried on 2026-10-21
+with the pair from §6.2 ended the same way:
+
+| `RFRAME_CONFIG` | Accepted by | Ranging | Sniffer on slots 1–3 |
+|---|---|---|---|
+| `sp3` (default) | both | OK | always fails: the frame has no PHR and no payload to decode |
+| `sp1` | both | OK (45 of 49 controlee measurements `Ok`) | always fails: the STS sits between SFD and PHR, and no preset skips it |
+| `sp0` | neither | — | session goes Idle with `ErrorInvalidRFrameConfig` |
+
+Details:
+
+- **SP1** was sniffed with presets 0x06 (the normal SFD 2 preset), 0x00 and 0x02.
+  Presets 0x00 and 0x02 failed *every* frame, including the SP0 control and report
+  messages that 0x06 decodes (0x02: 238 of 238; 0x00: 230 of 231, the odd one an
+  empty `SUCCESS` like §8.5). So neither is an STS-aware profile for this PHY. They
+  most likely differ in data rate or PHR mode, which keeps §7.2 open.
+- **SP0** was rejected on both devices with `--frame sp0 --nb-sts-segments 0
+  --aoa-report all-disabled`. On the QM33120 it was also rejected with `STS_LENGTH`
+  left out, and with `ss-deferred` and `ds-non-deferred` rounds. Only bytecode
+  remains of an old local `run_fira_twr_sp0`. Its help text says SP0 needs an antenna
+  set configured for PDoA mode 1 (`send_calset ranging_evb_pdoa_1_azimut`). That was
+  not tried on the QM35825, to leave its 360 AoA calibration alone. The QM33120's
+  antenna set 0 is a single RX antenna, so PDoA is not its reason, and why it rejects
+  SP0 is unknown.
+- **`--dis-encryption`** (`MAC_PAYLOAD_ENCRYPTION = 0`) does not help either. The
+  QM33120 rejects the parameter, so its session never starts. The QM35825 accepts it,
+  but its control messages stay byte-identical to an encrypted session (§6.1):
+  security level 6, same ciphertext.
+
+So on this pair the sniffer sees a FiRa round as decodable SP0 frames with opaque
+payloads, plus timestamp-and-RSSI detections for the ranging frames. That is still
+useful: the detections give the slot timing and show which device transmitted.
+
+### 7.4 Other
 
 - **Frame loss** is a vendor-acknowledged issue in the dongle firmware/tool
   ("frame loss during listening" in their release notes). This tool is no worse, but
   no better either.
-- **Encrypted payloads** need session keys this tool does not handle.
+- **Encrypted payloads** need session keys this tool does not handle, and on the
+  tested FiRa pair encryption could not be turned off (§7.3).
 - **One dongle cannot TX and RX simultaneously**, so there is no self-test loopback;
   validating against a known transmitter needs a second dongle or another UWB device.
 - Fast RX mode gives **no channel-energy readout**. For that, use the regular RX mode
@@ -389,8 +493,12 @@ separates the cases that matter:
 |---|---|
 | `RX_PRMBL_TIMEOUT` | no preamble detected — nothing on this channel/code |
 | `RX_SFD_TIMEOUT` | preamble found, SFD never arrived |
-| `RX_RS_DECODE_FAILURE` / `RX_SECDED_DECODE_FAILURE` | got past SFD, PHR decode failed |
+| `RX_SECDED_DECODE_FAILURE` | got past SFD, the PHR failed its SECDED check |
+| `RX_RS_DECODE_FAILURE` | the PHR passed, the payload's Reed-Solomon decode failed |
 | `RX_SIGNAL_LOST` | lost mid-reception |
+
+An STS-only ranging frame produces both decode failures, mixed, at full signal
+strength (§6.2, §7.3).
 
 That gradient is what actually located the transmitter. Fast RX mode alone cannot
 tell you how *close* you are. `sniffer_cfg_rx_mode` hardcodes `timeout = 0xFFFFFF`,
@@ -484,7 +592,33 @@ either could not time out or were bounded at 10 ms.
 Worth remembering as a class of bug: an infinite default timeout does not just risk a
 hang, it also hides every error path behind it.
 
-### 8.7 Small ones
+### 8.7 Reading ranging decode failures as decryption errors or a weak link — wrong
+
+During FiRa ranging, `RX_SECDED_DECODE_FAILURE` and `RX_RS_DECODE_FAILURE` show up
+next to perfectly decoded frames. They were first read as failures to decrypt the
+messages, then as marginal reception from a device further away.
+
+**Both wrong.** These are PHY statuses, so encryption never enters into it. And a
+failed frame carries an RSSI (§3.2): the failing slots arrive as strong as, or
+stronger than, the frames that decode. What fails is the frame type. SP3 ranging
+frames have no PHR or payload at all (§6.2, §7.3). Check the slot timing and RSSI of
+the failures before blaming the link.
+
+### 8.8 Characterising traffic with the single-shot listener — wrong
+
+`1_sniffer_listener.py` sends one `START_RX_MODE` per frame. After each frame it
+needs more than 2 ms to report and re-arm, so it **never sees a frame that follows
+another by one slot**. Against the QM35825 controller running alone it caught 41
+control messages and 0 polls. Fast RX mode caught the poll in 40 of 42 rounds.
+
+That gap produced two false conclusions: that a controller alone sends only its
+control message, and that the decode failures start only when a controlee joins. In
+fact the controller polls every round. With a controlee present there are frames at
+4–10 ms as well, and the single-shot listener catches whichever one it re-arms in
+time for, one per round. Use fast RX mode (`4_uwb_capture.py`,
+`6_sniffer_listener_fast.py`) for anything timing-related.
+
+### 8.9 Small ones
 
 - **No traffic in the room at first.** An initial full sweep — 4 channels × 16
   preamble codes × 2 SFDs — returned nothing at all, which is indistinguishable from
@@ -520,8 +654,14 @@ hang, it also hides every error path behind it.
 
 ## 10. Open questions
 
-- What do radio presets **0x00** and **0x02** configure? If either relaxes the PHR
-  decode, §7.2 might be solvable.
+- What do radio presets **0x00** and **0x02** configure? Both fail every frame of a
+  channel 9 / code 10 / SFD 2 / 6.81 Mbps BPRF transmitter, so not the same profile
+  with an STS (§7.3). A different data rate or PHR mode is the likely difference. If
+  either is extended PHR, §7.2 might be solvable.
+- What is the 49-byte controlee frame in slot 5 of a deferred DS-TWR round (§6.2)?
+  The result report is a guess.
+- Does the QM35825 accept SP0 once a PDoA-mode-1 antenna set is loaded (§7.3)? If
+  so, the ranging frames would carry a PHR and payload the dongle can decode.
 - Can a full radio configuration be written directly
   (`SNIFFER_STORE_RADIO_SETTINGS_OID = 0x10`), rather than picking a preset? The
   vendor GUI exposes preamble length, data rate and PRF, so some path exists.
