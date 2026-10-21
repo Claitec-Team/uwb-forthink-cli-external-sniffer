@@ -138,23 +138,23 @@ def main(argv=None):
             status_str = get_trx_bitmap_str(rx_status)
             outcomes[status_str] += 1
 
-            if rx.payload is None:
-                # the radio saw a frame start but could not decode it, there is
-                # no timestamp or RSSI in this notification
-                print(f"#{notifications:<5d} +{host_gap} ms (host)  "
-                      f"{'':>16}  {status_str}", flush=True)
-                continue
-
-            if last_device is None or rx.timestamp < last_device:
+            # A failed frame still carries the device timestamp and the RSSI of
+            # the part that was received, only the payload is missing.
+            if rx.timestamp is None:
+                device_gap = '          -'
+            elif last_device is None or rx.timestamp < last_device:
                 device_gap = '          -'    # first frame, or the counter wrapped
             else:
                 device_gap = f'{(rx.timestamp - last_device) / 1e3:10.3f}'
-            last_device = rx.timestamp
+            if rx.timestamp is not None:
+                last_device = rx.timestamp
 
+            rssi = '' if rx.overall_rssi is None else f'rssi={rx.overall_rssi:7.2f} dBm  '
+            detail = ('no payload' if rx.payload is None
+                      else f'len={rx.payload_len:3d}  {describe_mac_header(rx.payload)}')
             print(f"#{notifications:<5d} +{host_gap} ms (host)  "
-                  f"+{device_gap} ms (device)  {status_str}  "
-                  f"rssi={rx.overall_rssi:7.2f} dBm  len={rx.payload_len:3d}  "
-                  f"{describe_mac_header(rx.payload)}", flush=True)
+                  f"+{device_gap} ms (device)  {status_str:<26s}  {rssi}{detail}",
+                  flush=True)
     except KeyboardInterrupt:
         pass
     finally:
