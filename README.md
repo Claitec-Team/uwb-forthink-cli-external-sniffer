@@ -199,6 +199,9 @@ source address of the sending device, passed with `--controller-src` /
 the configured short MAC address, so without it the line shows the type and
 header marked `enc`. `--decrypt` requires the `cryptography` package.
 
+See [doc/fira-decoder-research.md](doc/fira-decoder-research.md) for what is
+verified, what is not (the CCM\* nonce source), and the dead ends.
+
 ## 3. drivers
 
 The hardware driver interface to operate the UWB hardware. The UWB Dongle use the FT4222h to support the 6-wire SPI FiRa-UCI.
