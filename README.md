@@ -201,7 +201,7 @@ SUBSYSTEM=="usb", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="601c", MODE="0666"
 
 In our application, the drivers and middleware libraries already added to the `.env` file, which can be well supported by the Visual Studio Code default configuration.
 
-`apps/sniffer/4_uwb_capture.py` and `apps/sniffer/test_fast_rx_offline.py` add the
+All scripts in `apps/sniffer` add the
 library folders to `sys.path` themselves, so they can be run directly from a shell
 without PYTHONPATH being set.
 

@@ -9,7 +9,14 @@
                        All rights reserved
 """
 
+import os
 import sys
+
+#  Make the script runnable directly, without the PYTHONPATH from .env being set.
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+for _path in ('drivers', 'middleware/UCI', 'middleware/Sniffer'):
+    sys.path.insert(0, os.path.join(_REPO_ROOT, _path))
+
 from nxp_ft4222h import *
 from console_helper import *
 from forthink_uwb_dongle import *
