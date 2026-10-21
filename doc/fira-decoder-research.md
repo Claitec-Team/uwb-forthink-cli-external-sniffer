@@ -29,13 +29,15 @@ the git-ignored `middleware/Sniffer/fira_static_sts_spec.py` (see section 3).
   specification's own reference values, and the `phyStsIndexInit` it computes for
   session 42 equals the STS index the QM35825 puts on air. **Verified offline and on
   hardware.**
-- **Payload decryption of the SP0 frames works.** The CCM\* nonce source address is
-  all zeros (`0x0000000000000000`). The key, counter, nonce layout and AAD are exactly
-  as documented: `source_addr(8) | cryptoStsIndex(4) | securityLevel(1)`. **Verified
-  on hardware.**
-  The long-standing failure was caused by the Forthink sniffer including the 2 byte
-  IEEE 802.15.4 CRC-16 FCS at the end of `rx.payload`, shifting the ciphertext/tag
-  boundary and making every tag check fail. Stripping the FCS fixes it.
+- **Payload decryption of the SP0 frames works.** CONTROL frames from the controller
+  and a RESULT frame from the controlee decrypt, and the RESULT gives a distance of
+  2.351 m. **Verified on hardware.** Three things were needed:
+  1. strip the 2 byte IEEE 802.15.4 CRC-16 FCS that the Forthink sniffer leaves at the
+     end of `rx.payload` (it shifted the ciphertext/tag boundary and broke every tag);
+  2. use the **sender's short MAC address, left-padded with zeros**, as the nonce
+     source address (`0x0000000000000003` for a controlee with `--mac '00:03'`);
+  3. derive the payload key with cryptoStsIndex **0** for every slot of the round,
+     and put the frame's **slot index** only in the nonce.
 - **SP0 ranging sessions cannot be started** on either chip, so SP0 traffic cannot be
   produced on this bench other than as the control, report and result frames inside an
   SP3 session.
@@ -90,9 +92,9 @@ IEEE 802.15.4 CRC-16 FCS appended by the radio. The actual MAC frame is 65 bytes
 
 `0x0` POLL (RIM), `0x1` RESPONSE (RRM), `0x2` FINAL (RFM), `0x3` CONTROL, `0x4` REPORT
 (measurement report), `0x5` RESULT (ranging result report), `0x6` CONTROL-UPDATE,
-`0x7` OWR, `0x8` DATA. The CONTROL parser is **verified on hardware**; REPORT and RESULT
-parsers are verified against the specification's example only (hardware verification
-pending).
+`0x7` OWR, `0x8` DATA. The CONTROL and RESULT parsers are **verified on hardware** (a
+RESULT with a ToF of 501 ticks, 2.351 m). The REPORT parser is verified against the
+specification's example only, because the capture holds no REPORT frame.
 
 ---
 
@@ -114,8 +116,9 @@ template to fill in.
 1. configuration digest over the session configuration;
 2. data protection key from the Static STS root key and the digest;
 3. `phyStsIndexInit` from the data protection key and the digest;
-4. per-slot payload key from the data protection key, the digest and the 4 byte
-   cryptoStsIndex.
+4. payload key from the data protection key, the digest and a 4 byte
+   cryptoStsIndex. The firmware uses index 0 (the round's first slot) for every frame
+   of the round; see section 4.
 
 Evidence:
 
@@ -125,8 +128,8 @@ Evidence:
   of the first frame the QM35825 transmits (**verified on hardware**). This confirms the
   digest and the data protection key against real devices.
 
-The payload key (step 4) is only confirmed against the specification's example, not
-against hardware.
+The payload key (step 4) with index 0 is confirmed on hardware: for session 42 it is
+`08153a6b42c63a52b07883143c7151a3`, and it decrypts both slot 0 and slot 5 frames.
 
 Defaults in `FiraSessionParams` match `fira_360_aoa` / `run_fira_twr`: session 42,
 channel 9, preamble 10, SFD 2, RFRAME config 3, Static STS, one-to-many DS-TWR
@@ -137,13 +140,20 @@ channel 9, preamble 10, SFD 2, RFRAME config 3, Static STS, one-to-many DS-TWR
 ## 4. The CCM\* nonce (solved)
 
 The AEAD is AES-CCM\* with an 8 byte tag. The nonce is 13 bytes:
-`source_addr(8) | cryptoStsIndex(4) | securityLevel(1)`, with source address all zeros
-and security level `0x06`. The authenticated data is the complete MAC header (the first
-28 bytes of the MAC frame, before the encrypted payload). **Verified on hardware.**
+`source_addr(8) | cryptoStsIndex(4) | securityLevel(1)`, all big endian, with security
+level `0x06`. The authenticated data is the complete MAC header (the first 28 bytes of
+the MAC frame, before the encrypted payload). **Verified on hardware.**
 
-The source address being all zeros is consistent with the QM33120 returning all zeros for
-device config `0xA4` (extended address). Neither `fira_360_aoa` nor `run_fira_twr` set an
-extended address; the firmware defaults to zero.
+- **Source address:** the sender's short MAC address (the session's
+  `DEVICE_MAC_ADDRESS`), left-padded with zeros to 8 bytes. The controller in the
+  capture used the default `00:00`, so its nonce address is all zeros; the controlee
+  used `00:03`, and its RESULT frame only verifies with `0x0000000000000003`.
+- **Nonce counter:** the frame's slot index in the round (0 for CONTROL, 5 for RESULT).
+- **Payload key:** derived with cryptoStsIndex 0 for every slot. A slot 5 RESULT frame
+  verifies with key index 0 and nonce counter 5, and with no other pair in 0..63.
+
+The captured frames do not distinguish "index of the round's first slot" from "always 0",
+because the index resets every round in Static STS (section 4.1).
 
 ### 4.1 The cryptoStsIndex resets every round (verified on hardware)
 
@@ -180,12 +190,14 @@ Evidence that exposed this:
 - computing CRC-16/IBM-SDLC over the first 65 bytes yields the last 2 bytes of the
   67 byte payload, confirming them as the FCS.
 
-After stripping the FCS, decryption with source address 0 succeeds on the first try.
+After stripping the FCS, the CONTROL frame decrypts with the controller's address
+(`0x0000`) and counter 0. The RESULT frame additionally needed the key/nonce split above.
 
 ### 4.3 Historical: where the address was sought
 
-Before the FCS was identified, the following were tested and failed (all due to the FCS
-shifting the tag, not because the address was wrong):
+Before the FCS was identified, the following were tested and failed. With the FCS still
+in the ciphertext no candidate could verify, so none of these results says anything
+about the address:
 
 - short MAC addresses of both devices in every byte layout;
 - the destination address from the frame header;
@@ -255,6 +267,10 @@ SP0 would need different firmware or a vendor-supplied SP0 / PDoA-1 configuratio
   the tag. This was the root cause of all tag-verification failures, and was found only
   after a full 2^32 AES-NI brute-force and an exhaustive permutation search, by computing
   CRC-16 over the frame and noticing the last 2 bytes matched.
+- **"The nonce address is all zeros."** Concluded from the CONTROL frame alone, whose
+  sender happened to have short MAC `0x0000`. The controlee's RESULT frame showed that
+  the address is the sender's short MAC, and that the payload key does not follow the
+  slot index. Check a conclusion against frames from both devices.
 - **`cryptography` in a uv venv.** `.venv` has no pip; install with
   `uv pip install --python .venv/bin/python cryptography`. `requirements.txt` is UTF-16
   little endian with CRLF line endings.
@@ -276,3 +292,10 @@ run_fira_twr -p /dev/ttyACM0 --controlee --node onetomany --mac '00:c2' --dest-m
 ```
 
 Then group the frames of `capture.txt` by round and compare the 67 byte control frames.
+
+To decode live, pass the short MACs if they differ from the `00:00` / `00:01` defaults:
+
+```bash
+python apps/sniffer/7_sniffer_decoder.py --decrypt --session-id 42 --multi-node 1 \
+    --controller-src 0x00a1 --controlee-src 0x00c2
+```

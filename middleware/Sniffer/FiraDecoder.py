@@ -126,8 +126,9 @@ class StaticStsKeys:
 
     def payload_key(self, crypto_sts_index):
         """
-        The payload key changes every slot; fira_static_sts_spec builds its
-        derivation context from the config digest and the slot's cryptoStsIndex.
+        fira_static_sts_spec builds the derivation context from the config digest
+        and a cryptoStsIndex. QM35/QM33 firmware uses the index of the round's
+        first slot for every frame of the round; see decrypt_payload.
         """
         key = self._payload_key_cache.get(crypto_sts_index)
         if key is None:
@@ -208,13 +209,18 @@ def parse_mac_header(frame):
     return hdr
 
 
-def decrypt_payload(frame, mhr_len, keys, source_addr, crypto_sts_index):
+def decrypt_payload(frame, mhr_len, keys, source_addr, crypto_sts_index, key_sts_index):
     """
-    Decrypt and authenticate the MAC payload of one SP0 frame. The whole MAC
-    header is authenticated as associated data; the ciphertext and 8 byte tag
-    follow it. Returns the plaintext payload, or None if the tag does not verify
-    (which means a session parameter, the sender address, or the slot index was
-    wrong).
+    Decrypt and authenticate the MAC payload of one SP0 frame (without FCS). The
+    whole MAC header is authenticated as associated data; the ciphertext and 8
+    byte tag follow it.
+
+    source_addr is the sender's short MAC address, zero-extended to 64 bits.
+    crypto_sts_index goes into the nonce and is the frame's own slot index;
+    key_sts_index selects the payload key and is the index of the round's first
+    slot (verified on hardware: a slot-5 RESULT uses key index 0, nonce index 5).
+
+    Returns the plaintext payload, or None if the tag does not verify.
     """
     frame = bytes(frame)
     aad = frame[:mhr_len]
@@ -223,7 +229,7 @@ def decrypt_payload(frame, mhr_len, keys, source_addr, crypto_sts_index):
         return None
     nonce = _ccm_nonce(source_addr, crypto_sts_index)
     try:
-        return AESCCM(keys.payload_key(crypto_sts_index), tag_length=8).decrypt(
+        return AESCCM(keys.payload_key(key_sts_index), tag_length=8).decrypt(
             nonce, ciphertext, aad)
     except InvalidTag:
         return None

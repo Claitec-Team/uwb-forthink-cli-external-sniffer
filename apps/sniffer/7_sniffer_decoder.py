@@ -18,9 +18,11 @@ How much can be shown depends on the frame:
   * The encrypted payload of the SP0 data frames (control, measurement report,
     result report) is decrypted only when the session parameters are supplied so
     the Static STS keys can be recomputed (see FiraDecoder for why this needs no
-    secret). Decryption also needs the CCM* nonce source address of the sending
-    device; pass it with --controller-src / --controlee-src. When the tag does
-    not verify the line still shows the type and header, marked "enc".
+    secret). Decryption also needs the short MAC address of the sending device,
+    which goes into the CCM* nonce; pass it with --controller-src /
+    --controlee-src if the session did not use the default 00:00 / 00:01. When
+    the tag does not verify the line still shows the type and header, marked
+    "enc".
 
 The slot-to-message mapping assumes a deferred DS-TWR round
 (control, poll, response, final, report, result in slots 0..5), which is what
@@ -89,10 +91,12 @@ def main(argv=None):
                         help='SLOT_DURATION in RSTU')
     parser.add_argument('--rframe', type=int, default=3,
                         help='RFRAME_CONFIG of the session (3 = SP3)')
-    parser.add_argument('--controller-src', type=lambda s: int(s, 0), default=0,
-                        help='CCM* nonce source address of the controller, hex (default 0)')
-    parser.add_argument('--controlee-src', type=lambda s: int(s, 0), default=0,
-                        help='CCM* nonce source address of the controlee, hex (default 0)')
+    parser.add_argument('--controller-src', type=lambda s: int(s, 0), default=0x0000,
+                        help="short MAC of the controller, e.g. 0x00a1 for --mac '00:a1' "
+                             '(default 0x0000, the fira_360_aoa default)')
+    parser.add_argument('--controlee-src', type=lambda s: int(s, 0), default=0x0001,
+                        help="short MAC of the controlee, e.g. 0x0003 for --mac '00:03' "
+                             '(default 0x0001, the fira_360_aoa default)')
     parser.add_argument('--counter-mode', choices=('phy', 'per-round'), default='per-round',
                         help='cryptoStsIndex: the slot index, reset every round (static STS, '
                              'default), or the running phyStsIndex')
@@ -161,11 +165,9 @@ def main(argv=None):
                          or (ts - last_ts) > slot_us * 8)
             last_ts = ts
 
-            # The sniffer payload includes the 802.15.4 FCS; strip it so the
-            # frame passed to parse/decrypt contains only the MAC header and
-            # the encrypted payload + tag.
-            fcs_len = 2 if args.rframe != 1 else 4  # CRC-16 for mac_fcs_type 0
-            frame = rx.payload[:-fcs_len] if rx.payload and len(rx.payload) > fcs_len else rx.payload
+            # The sniffer payload ends with the 802.15.4 FCS (CRC-16, MAC_FCS_TYPE 0),
+            # which is not part of the CCM* ciphertext and tag.
+            frame = rx.payload[:-2] if rx.payload and len(rx.payload) > 2 else rx.payload
             hdr = fd.parse_mac_header(frame) if frame else None
 
             if new_round:
@@ -193,11 +195,14 @@ def main(argv=None):
                 extra = 'STS-only'
             elif keys is not None and hdr is not None:
                 src = args.controller_src if from_controller else args.controlee_src
-                crypto_index = (hdr.phy_sts_index if args.counter_mode == 'phy' else slot)
+                if args.counter_mode == 'phy':
+                    crypto_index, key_index = hdr.phy_sts_index, round_base_phy
+                else:
+                    crypto_index, key_index = slot, 0
                 plaintext = None
-                if src is not None and crypto_index is not None:
+                if src is not None and crypto_index is not None and key_index is not None:
                     plaintext = fd.decrypt_payload(frame, hdr.mhr_len, keys,
-                                                   src, crypto_index)
+                                                   src, crypto_index, key_index)
                 if plaintext is not None:
                     extra = _fmt_fields(fd.parse_payload(plaintext)).strip()
                 else:
