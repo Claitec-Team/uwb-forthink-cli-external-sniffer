@@ -193,11 +193,17 @@ is a published constant and everything else is derived from the configuration
 (see [middleware/Sniffer/FiraDecoder.py](middleware/Sniffer/FiraDecoder.py)). The
 derivation is verified against the FiRa MAC specification's own reference values
 and against hardware (the computed `phyStsIndexInit` matches the STS index the
-devices put on air). Decrypting an SP0 payload additionally needs the CCM* nonce
-source address of the sending device, passed with `--controller-src` /
-`--controlee-src`; the Qorvo QM parts tested here do not expose it and it is not
-the configured short MAC address, so without it the line shows the type and
-header marked `enc`. `--decrypt` requires the `cryptography` package.
+devices put on air). Decrypting an SP0 payload additionally needs the short MAC
+address of the sending device, which goes into the CCM* nonce; pass it with
+`--controller-src` / `--controlee-src` if the session did not use the default
+`00:00` / `00:01`. A frame whose tag does not verify shows its type and header,
+marked `enc`. `--decrypt` requires the `cryptography` package.
+
+The Static STS root key, KDF labels and digest encoding come from the FiRa MAC
+specification, which is licensed, so they are not in this repository. Copy
+[middleware/Sniffer/fira_static_sts_spec.example.py](middleware/Sniffer/fira_static_sts_spec.example.py)
+to `middleware/Sniffer/fira_static_sts_spec.py` (git-ignored) and fill it in from
+the specification before using `--decrypt`.
 
 See [doc/fira-decoder-research.md](doc/fira-decoder-research.md) for what is
 verified, what is not (the CCM\* nonce source), and the dead ends.
