@@ -89,10 +89,10 @@ def main(argv=None):
                         help='SLOT_DURATION in RSTU')
     parser.add_argument('--rframe', type=int, default=3,
                         help='RFRAME_CONFIG of the session (3 = SP3)')
-    parser.add_argument('--controller-src', type=lambda s: int(s, 0), default=None,
-                        help='CCM* nonce source address of the controller, hex')
-    parser.add_argument('--controlee-src', type=lambda s: int(s, 0), default=None,
-                        help='CCM* nonce source address of the controlee, hex')
+    parser.add_argument('--controller-src', type=lambda s: int(s, 0), default=0,
+                        help='CCM* nonce source address of the controller, hex (default 0)')
+    parser.add_argument('--controlee-src', type=lambda s: int(s, 0), default=0,
+                        help='CCM* nonce source address of the controlee, hex (default 0)')
     parser.add_argument('--counter-mode', choices=('phy', 'per-round'), default='per-round',
                         help='cryptoStsIndex: the slot index, reset every round (static STS, '
                              'default), or the running phyStsIndex')
@@ -161,7 +161,12 @@ def main(argv=None):
                          or (ts - last_ts) > slot_us * 8)
             last_ts = ts
 
-            hdr = fd.parse_mac_header(rx.payload) if rx.payload else None
+            # The sniffer payload includes the 802.15.4 FCS; strip it so the
+            # frame passed to parse/decrypt contains only the MAC header and
+            # the encrypted payload + tag.
+            fcs_len = 2 if args.rframe != 1 else 4  # CRC-16 for mac_fcs_type 0
+            frame = rx.payload[:-fcs_len] if rx.payload and len(rx.payload) > fcs_len else rx.payload
+            hdr = fd.parse_mac_header(frame) if frame else None
 
             if new_round:
                 round_no += 1
@@ -191,7 +196,7 @@ def main(argv=None):
                 crypto_index = (hdr.phy_sts_index if args.counter_mode == 'phy' else slot)
                 plaintext = None
                 if src is not None and crypto_index is not None:
-                    plaintext = fd.decrypt_payload(rx.payload, hdr.mhr_len, keys,
+                    plaintext = fd.decrypt_payload(frame, hdr.mhr_len, keys,
                                                    src, crypto_index)
                 if plaintext is not None:
                     extra = _fmt_fields(fd.parse_payload(plaintext)).strip()
