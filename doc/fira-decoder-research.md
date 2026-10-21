@@ -63,8 +63,8 @@ One line per received frame: running number, round, slot, type, sender (`ctrl` o
 | 1 | POLL | SP3, STS only | controller | +4 |
 | 2 | RESPONSE | SP3, STS only | controlee | |
 | 3 | FINAL | SP3, STS only | controller | |
-| 4 | REPORT | SP0, encrypted payload | controller | +5 |
-| 5 | RESULT | SP0, encrypted payload | controlee | |
+| 4 | REPORT | SP0, encrypted payload | controller | |
+| 5 | RESULT | SP0, encrypted payload | controlee | +5 |
 
 The `phyStsIndex` advances by 100 (`0x64`) from one round to the next, and is not reset
 per round. SP3 frames have no PHR and no payload, so the tool places them by device
@@ -187,7 +187,7 @@ Evidence that exposed this:
   with a 29 byte ciphertext (after stripping the FCS), all ciphertext bytes are identical,
   as expected for a constant key and nonce, and the "2 changing bytes" are the first 2
   bytes of the authentication tag, which changes because the STS index in the AAD differs;
-- computing CRC-16/IBM-SDLC over the first 65 bytes yields the last 2 bytes of the
+- computing CRC-16/KERMIT (the 802.15.4 FCS) over the first 65 bytes yields the last 2 bytes of the
   67 byte payload, confirming them as the FCS.
 
 After stripping the FCS, the CONTROL frame decrypts with the controller's address
