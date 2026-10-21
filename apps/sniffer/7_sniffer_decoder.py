@@ -93,8 +93,9 @@ def main(argv=None):
                         help='CCM* nonce source address of the controller, hex')
     parser.add_argument('--controlee-src', type=lambda s: int(s, 0), default=None,
                         help='CCM* nonce source address of the controlee, hex')
-    parser.add_argument('--counter-mode', choices=('phy', 'per-round'), default='phy',
-                        help='cryptoStsIndex: track phyStsIndex, or reset per round')
+    parser.add_argument('--counter-mode', choices=('phy', 'per-round'), default='per-round',
+                        help='cryptoStsIndex: the slot index, reset every round (static STS, '
+                             'default), or the running phyStsIndex')
     args = parser.parse_args(argv)
 
     keys = None
