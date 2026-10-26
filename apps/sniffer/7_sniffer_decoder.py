@@ -19,8 +19,10 @@ How much can be shown depends on the frame:
     result report) is decrypted only when the session parameters are supplied so
     the Static STS keys can be recomputed (see FiraDecoder for why this needs no
     secret). Decryption also needs the short MAC address of the sending device,
-    which goes into the CCM* nonce; pass it with --controller-src /
-    --controlee-src if the session did not use the default 00:00 / 00:01. When
+    which goes into the CCM* nonce. Those addresses are learned from the clear
+    destination field of the SP0 frames: a CONTROL or REPORT is sent to the
+    controlee, a RESULT to the controller. --controller-src / --controlee-src
+    override them. Until an address has been seen the frame shows "enc". When
     the tag does not verify the line still shows the type and header, marked
     "enc".
 
@@ -69,6 +71,28 @@ def _fmt_fields(msg):
     return '  ' + ' '.join(f'{k}={v}' for k, v in msg.fields.items())
 
 
+BROADCAST_ADDR = 0xFFFF
+
+
+def _learn_address(learned, role, addr):
+    """
+    Record the short MAC address seen for a role ('controller' or 'controlee').
+    Returns True the first time an address is seen for that role.
+    """
+    if addr is None or addr == BROADCAST_ADDR:
+        return False
+    seen = learned.setdefault(role, set())
+    new = addr not in seen
+    seen.add(addr)
+    return new
+
+
+def _known_address(learned, role):
+    """The address for a role, or None if none was seen or several conflict."""
+    seen = learned.get(role, set())
+    return next(iter(seen)) if len(seen) == 1 else None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -91,12 +115,12 @@ def main(argv=None):
                         help='SLOT_DURATION in RSTU')
     parser.add_argument('--rframe', type=int, default=3,
                         help='RFRAME_CONFIG of the session (3 = SP3)')
-    parser.add_argument('--controller-src', type=lambda s: int(s, 0), default=0x0000,
-                        help="short MAC of the controller, e.g. 0x00a1 for --mac '00:a1' "
-                             '(default 0x0000, the fira_360_aoa default)')
-    parser.add_argument('--controlee-src', type=lambda s: int(s, 0), default=0x0001,
-                        help="short MAC of the controlee, e.g. 0x0003 for --mac '00:03' "
-                             '(default 0x0001, the fira_360_aoa default)')
+    parser.add_argument('--controller-src', type=lambda s: int(s, 0), default=None,
+                        help="override the short MAC of the controller, e.g. 0x00a1 for "
+                             "--mac '00:a1' (default: learned from the frames)")
+    parser.add_argument('--controlee-src', type=lambda s: int(s, 0), default=None,
+                        help="override the short MAC of the controlee, e.g. 0x0003 for "
+                             "--mac '00:03' (default: learned from the frames)")
     parser.add_argument('--counter-mode', choices=('phy', 'per-round'), default='per-round',
                         help='cryptoStsIndex: the slot index, reset every round (static STS, '
                              'default), or the running phyStsIndex')
@@ -148,6 +172,7 @@ def main(argv=None):
     round_base_phy = None     # phyStsIndex of the round's slot 0
     round_base_ts = None
     last_ts = None
+    learned = {}              # role -> set of short MAC addresses seen in clear headers
 
     try:
         while not args.count or notifications < args.count:
@@ -194,7 +219,15 @@ def main(argv=None):
             if not is_sp0:
                 extra = 'STS-only'
             elif keys is not None and hdr is not None:
-                src = args.controller_src if from_controller else args.controlee_src
+                # The destination of a controller frame is the controlee, and the
+                # destination of a controlee frame is the controller.
+                peer = 'controlee' if from_controller else 'controller'
+                if _learn_address(learned, peer, hdr.dest_addr):
+                    log_i(f"learned {peer} short MAC 0x{hdr.dest_addr:04x} "
+                          f"from {name} frame #{notifications}")
+                role = 'controller' if from_controller else 'controlee'
+                override = args.controller_src if from_controller else args.controlee_src
+                src = override if override is not None else _known_address(learned, role)
                 if args.counter_mode == 'phy':
                     crypto_index, key_index = hdr.phy_sts_index, round_base_phy
                 else:
@@ -205,9 +238,12 @@ def main(argv=None):
                                                    src, crypto_index, key_index)
                 if plaintext is not None:
                     extra = _fmt_fields(fd.parse_payload(plaintext)).strip()
+                elif src is None:
+                    extra = 'enc (' + ('sender address not seen yet' if
+                                       len(learned.get(role, ())) == 0 else
+                                       'several ' + role + ' addresses seen') + ')'
                 else:
-                    extra = 'enc' + ('' if src is not None else ' (no --%s-src)'
-                                     % ('controller' if from_controller else 'controlee'))
+                    extra = 'enc'
 
             sess = f'sess=0x{hdr.session_id:x} ' if hdr and hdr.session_id is not None else ''
             sts = f'sts=0x{hdr.phy_sts_index:08x} ' if hdr and hdr.phy_sts_index is not None else ''

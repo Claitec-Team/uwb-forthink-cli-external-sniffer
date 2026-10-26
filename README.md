@@ -193,10 +193,12 @@ is a published constant and everything else is derived from the configuration
 (see [middleware/Sniffer/FiraDecoder.py](middleware/Sniffer/FiraDecoder.py)). The
 derivation is verified against the FiRa MAC specification's own reference values
 and against hardware (the computed `phyStsIndexInit` matches the STS index the
-devices put on air). Decrypting an SP0 payload additionally needs the short MAC
-address of the sending device, which goes into the CCM* nonce; pass it with
-`--controller-src` / `--controlee-src` if the session did not use the default
-`00:00` / `00:01`. A frame whose tag does not verify shows its type and header,
+devices put on air). Decrypting an SP0 payload also needs the short MAC address of
+the sending device, which goes into the CCM* nonce. The tool learns both addresses
+from the clear destination field of the SP0 frames: a CONTROL or REPORT is sent to
+the controlee, a RESULT to the controller. Frames shown before both addresses have
+been seen are marked `enc`. `--controller-src` / `--controlee-src` override the
+learned values. A frame whose tag does not verify shows its type and header, also
 marked `enc`. `--decrypt` requires the `cryptography` package.
 
 The Static STS root key, KDF labels and digest encoding come from the FiRa MAC
