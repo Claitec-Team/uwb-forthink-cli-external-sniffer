@@ -116,7 +116,7 @@ def probe_one(app, channel, preamble, radio, attempts, timeout_us, show_frames):
             outcomes['FRAME'] += 1
             if show_frames:
                 print(f'  *** FRAME len={rx_result.payload_len} '
-                      f'rssi={rx_result.overall_rssi:.1f} dBm '
+                      f'rssi={rx_result.max_overall_rssi:.1f} dBm '
                       f'{bytes(rx_result.payload).hex()}', flush=True)
         else:
             # rx_status 0 with no payload means the RX never ran, most likely an
