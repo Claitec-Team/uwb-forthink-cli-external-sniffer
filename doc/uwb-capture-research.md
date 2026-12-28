@@ -638,10 +638,23 @@ an unused preamble code as silence:
   across the 190 ms gaps between ranging rounds.
 - A full reset, configuration and start takes 0.22 s.
 
-So silence itself has to trigger the reset, as the vendor plugin does.
+So the lack of frames has to trigger the reset, as the vendor plugin does.
 `SnifferDevice.sniffer_fast_rx_notifications()` re-arms after 5 empty reads (15 s).
-Checked on hardware by stopping fast RX mode behind its back with traffic on air:
-frames were back 15.3 s later.
+Checked on hardware by stopping fast RX mode behind its back with traffic on air
+(frames were back 15.3 s later), and by switching the FiRa controller off for 35 s.
+
+**Silence alone does not explain it.** A reader that armed the dongle once and never
+reset it was tested by switching the controller off and on again. It heard the first
+frames after every silence:
+
+| Silence | Armed | Heard again |
+|---|---|---|
+| 52.7 s | with traffic on air | yes |
+| 41.0 s | during the silence | yes |
+| 482.6 s | before it, with traffic | yes |
+| 1982.9 s (33 min) | before it, with traffic | yes |
+
+The re-arm does not depend on the cause, it only needs the reset to work.
 
 ### 8.10 Small ones
 
@@ -679,9 +692,9 @@ frames were back 15.3 s later.
 
 ## 10. Open questions
 
-- How long a silence makes the dongle deaf (§8.9)? It was not reproduced on purpose,
-  which needs a transmitter that can be switched off. The decoder that went deaf had
-  not received a single frame since it started, so a bad start is not ruled out either.
+- What made the dongle deaf (§8.9)? Not a silence of up to 33 min. The decoder that
+  was deaf had started 6 s after the machine booted and had not received a single frame
+  since, so a bad start right after power-up is the main suspect. Untested.
 - What do radio presets **0x00** and **0x02** configure? Both fail every frame of a
   channel 9 / code 10 / SFD 2 / 6.81 Mbps BPRF transmitter, so not the same profile
   with an STS (§7.3). A different data rate or PHR mode is the likely difference. If

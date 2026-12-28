@@ -188,10 +188,10 @@ class SnifferDevice(UCILayer):
         '''
             yield the notifications of a running fast rx mode, forever
 
-            After a long silence the device can stop receiving while it still
-            answers commands as if fast rx mode were active, so a deaf device looks
-            the same as quiet air. It is therefore re-armed after every
-            rearm_timeouts empty reads in a row. None is yielded when that happens,
+            The device has been seen not receiving while it still answered commands
+            as if fast rx mode were active, so a deaf device looks the same as quiet
+            air. It is therefore re-armed after every rearm_timeouts empty reads in a
+            row. None is yielded when that happens,
             because the reset also restarts the device timestamp.
         '''
         timeouts = 0

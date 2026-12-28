@@ -258,7 +258,7 @@ def test_tshark_dissects_output():
 class FakeDongle:
     '''
         Answers the UCI commands and pushes frames, but after going deaf it stays
-        silent until a hard reset, like the real one after a long silence.
+        silent until a hard reset, like the real one has been seen to do.
     '''
 
     def __init__(self, frames_before_deaf, resets_to_recover=1):

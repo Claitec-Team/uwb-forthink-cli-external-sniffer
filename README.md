@@ -165,8 +165,8 @@ Use this script rather than `1_sniffer_listener.py` for anything timing-related:
 single-shot listener misses any frame that follows another by 2 ms.
 
 After 15 s without traffic, this script and `7_sniffer_decoder.py` report it once and
-re-arm the dongle every 15 s until frames are back, because the dongle can go deaf
-during a long silence.
+re-arm the dongle every 15 s until frames are back, because a dongle that has gone
+deaf looks the same as quiet air.
 
 See [doc/uwb-capture-research.md](doc/uwb-capture-research.md) for the protocol
 details behind fast RX mode, how they were recovered, and the mistakes made along the
