@@ -47,7 +47,7 @@ class UCILayer():
         index = gid * 256 + oid
         self.ntf_callback_table[index] = callback
 
-    def wait_response(self, timeout_ms=200, crc_enabled=False):
+    def wait_response(self, timeout_ms=200, crc_enabled=False, log_timeout=True):
         result = self.device.receive_uci_message(timeout_ms, crc_enabled)
         rsp_ntf_result = UciRspNtfResult(EnumUciMessageType.UCI_MT_UNDEF, 0, 0, EnumUciStatus.UCI_STATUS_FAILED, [])
         if result.status == EnumUCIPortStatus.UCI_PORT_STATUS_OK:
@@ -72,7 +72,7 @@ class UCILayer():
                     return UciRspNtfResult(msg.message_type, msg.gid, msg.oid, EnumUciStatus.UCI_STATUS_UNKNOWN)
             else:
                 log_e("UCI Layer: invalid message received!")
-        else:
+        elif log_timeout or result.status != EnumUCIPortStatus.UCI_PORT_STATUS_ERR_TIMEOUT:
             log_e(f"UCI Layer: wait response failed, status: {result.status.name}")
         return rsp_ntf_result
 

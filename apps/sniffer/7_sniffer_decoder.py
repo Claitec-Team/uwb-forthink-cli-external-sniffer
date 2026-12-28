@@ -47,11 +47,9 @@ from nxp_ft4222h import EnumFtdiSpiMode
 from console_helper import log_i, log_e
 from forthink_uwb_dongle import (forthink_uwb_dongle, print_forthink_logo,
                                  scan_uwb_dongle_devices)
-from uci_defs import EnumUciMessageType, EnumUciStatus
+from uci_defs import EnumUciStatus
 from SnifferDevice import SnifferDevice, SnifferParam
 import FiraDecoder as fd
-
-READ_TIMEOUT_MS = 3000
 
 # Deferred DS-TWR round layout: slot index -> (short type name, is it an SP0 data
 # frame whose payload can be decrypted, is it sent by the controller).
@@ -149,17 +147,11 @@ def main(argv=None):
     dongle.ft4222_device.open(spi_frequency_hz=1e07,
                               mode=EnumFtdiSpiMode.FTDI_SPI_MODE_SINGLE)
     sniffer_app = SnifferDevice(dongle.ft4222_device)
-    sniffer_app.device.hard_reset()
-    result = sniffer_app.wait_response(timeout_ms=200)
-    if result.status is not EnumUciStatus.UCI_STATUS_REBOOT:
-        log_e(": " + str(result.status))
 
     sniffer_param = SnifferParam(channel=args.channel)
     sniffer_param.set_sfd_id(args.sfd)
     sniffer_param.set_preamble_id(args.preamble)
-    sniffer_app.sniffer_cfg_ranging_app(sniffer_param.channel_id, sniffer_param.tx_power)
-    sniffer_app.sniffer_cfg_rx_mode(sniffer_param.preamble_id, sniffer_param.sfd_id)
-    result = sniffer_app.sniffer_start_fast_rx_mode()
+    result = sniffer_app.sniffer_arm_fast_rx_mode(sniffer_param)
     if result.status is not EnumUciStatus.UCI_STATUS_OK:
         sys.exit(f"Could not start fast RX mode: {result.status}")
     log_i(f"Listening on channel {sniffer_param.channel_id}, "
@@ -175,9 +167,9 @@ def main(argv=None):
     learned = {}              # role -> set of short MAC addresses seen in clear headers
 
     try:
-        while not args.count or notifications < args.count:
-            result = sniffer_app.sniffer_fast_rx_mode_run(READ_TIMEOUT_MS)
-            if result.message_type == EnumUciMessageType.UCI_MT_UNDEF:
+        for result in sniffer_app.sniffer_fast_rx_notifications(sniffer_param):
+            if result is None:
+                last_ts = None      # re-armed, the device clock started over
                 continue
             rx = result.uci_result
             if getattr(rx, 'rx_status', None) is None:
@@ -250,6 +242,8 @@ def main(argv=None):
             print(f"#{notifications:<4d} r{round_no:<4d} slot{slot:<2d} {name:<8s} "
                   f"{sender} {rssi}len={rx.payload_len or 0:<3d} {sess}{sts}{extra}",
                   flush=True)
+            if args.count and notifications >= args.count:
+                break
     except KeyboardInterrupt:
         pass
     finally:

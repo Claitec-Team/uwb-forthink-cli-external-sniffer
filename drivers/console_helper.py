@@ -10,6 +10,7 @@
 """
 
 import colorama
+import contextlib
 import sys
 import traceback
 
@@ -36,6 +37,18 @@ def set_log_enabled(enabled: bool):
     '''
     global _log_enabled
     _log_enabled = enabled
+
+@contextlib.contextmanager
+def log_muted():
+    '''
+    Suppress all log_* output inside a with block, then restore the previous state.
+    '''
+    global _log_enabled
+    previous, _log_enabled = _log_enabled, False
+    try:
+        yield
+    finally:
+        _log_enabled = previous
 
 def _log(message):
     if not _log_enabled:

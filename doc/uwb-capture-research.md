@@ -261,6 +261,9 @@ reconfigures after **5** consecutive read timeouts (~15 s). In fast RX mode the
 device is *completely silent* until a frame arrives, so for a passive sniffer on
 quiet air that means resetting every 15 s and discarding the timestamp anchor each
 time. Default here is 20 timeouts (~60 s), and `--resync-timeouts 0` disables it.
+That applies to `4_uwb_capture.py`. `6_sniffer_listener_fast.py` and
+`7_sniffer_decoder.py` use the plugin's 5 timeouts, and the reset is not optional:
+see §8.9.
 
 **Logging.** `console_helper` gained `set_log_stream()` / `set_log_enabled()`. The
 vendor `log_*` functions `print()` to stdout, which would corrupt a pcap stream on
@@ -618,7 +621,29 @@ fact the controller polls every round. With a controlee present there are frames
 time for, one per round. Use fast RX mode (`4_uwb_capture.py`,
 `6_sniffer_listener_fast.py`) for anything timing-related.
 
-### 8.9 Small ones
+### 8.9 A quiet dongle is still listening — wrong
+
+`6_sniffer_listener_fast.py` and `7_sniffer_decoder.py` used to start fast RX mode
+once and read for ever. On 2026-12-28 a decoder left running since boot had received
+nothing in 5 h, only read timeouts, with a FiRa session on air at -77 dBm. Resetting
+and re-arming the same dongle gave about 30 notifications per second at once.
+
+A deaf dongle cannot be told apart from quiet air by asking it. What was measured, using
+an unused preamble code as silence:
+
+- While fast RX mode is active, `CFG_RX_MODE` is refused with status `0xA5`, which is
+  not in `EnumUciStatus`. After 1, 12, 20 and 48 s of silence it is still refused, so
+  the mode never reports that it ended.
+- The RX timeout in `CFG_RX_MODE` is not the cause. With 50 ms, reception continues
+  across the 190 ms gaps between ranging rounds.
+- A full reset, configuration and start takes 0.22 s.
+
+So silence itself has to trigger the reset, as the vendor plugin does.
+`SnifferDevice.sniffer_fast_rx_notifications()` re-arms after 5 empty reads (15 s).
+Checked on hardware by stopping fast RX mode behind its back with traffic on air:
+frames were back 15.3 s later.
+
+### 8.10 Small ones
 
 - **No traffic in the room at first.** An initial full sweep — 4 channels × 16
   preamble codes × 2 SFDs — returned nothing at all, which is indistinguishable from
@@ -654,6 +679,9 @@ time for, one per round. Use fast RX mode (`4_uwb_capture.py`,
 
 ## 10. Open questions
 
+- How long a silence makes the dongle deaf (§8.9)? It was not reproduced on purpose,
+  which needs a transmitter that can be switched off. The decoder that went deaf had
+  not received a single frame since it started, so a bad start is not ruled out either.
 - What do radio presets **0x00** and **0x02** configure? Both fail every frame of a
   channel 9 / code 10 / SFD 2 / 6.81 Mbps BPRF transmitter, so not the same profile
   with an STS (§7.3). A different data rate or PHR mode is the likely difference. If

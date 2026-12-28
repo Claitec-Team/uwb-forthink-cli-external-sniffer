@@ -4,13 +4,15 @@
 
 @file: offline checks for the fast RX parser and the pcap writer
 
-@brief: runs without a dongle attached, so a wrong struct offset or a broken pcap
-        header is caught before going near the hardware.
+@brief: runs without a dongle attached, so a wrong struct offset, a broken pcap
+        header or a listener that stays deaf is caught before going near the hardware.
 
         Run with: python apps/sniffer/test_fast_rx_offline.py
 
 """
 
+import contextlib
+import io
 import math
 import os
 import shutil
@@ -23,10 +25,13 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__f
 for _path in ('drivers', 'middleware/UCI', 'middleware/Sniffer'):
     sys.path.insert(0, os.path.join(_REPO_ROOT, _path))
 
-from uci_defs import EnumUciStatus
+from uci_defs import (EnumSnifferOid, EnumUciGid, EnumUciMessageType, EnumUciStatus,
+                      UciMessage)
+from uci_port import EnumUCIPortStatus, UCIPortResult
 from uci_sniffer_rx_rsp import (FAST_RX_TIMESTAMP_WRAP_US, RSSI_SCALE_Q9,
                                 RSSI_SCALE_Q25, SnifferFastRxResult)
 import Pcap
+from SnifferDevice import SnifferDevice, SnifferParam
 
 FAILURES = []
 
@@ -250,8 +255,75 @@ def test_tshark_dissects_output():
         check('TAP payload still dissects', src16, '0x0001')
 
 
+class FakeDongle:
+    '''
+        Answers the UCI commands and pushes frames, but after going deaf it stays
+        silent until a hard reset, like the real one after a long silence.
+    '''
+
+    def __init__(self, frames_before_deaf, resets_to_recover=1):
+        self.queue = []
+        self.frames = frames_before_deaf
+        self.resets_to_recover = resets_to_recover
+        self.resets = 0
+        self.armed = False
+
+    def _push(self, message_type, gid, oid, payload):
+        self.queue.append(UciMessage(message_type, 0, gid, 0, oid, len(payload),
+                                     payload).to_byte_stream())
+
+    def hard_reset(self):
+        self.resets += 1
+        self.armed = False
+        if self.resets > self.resets_to_recover:
+            self.frames = 2
+        self.queue = []
+        self._push(EnumUciMessageType.UCI_MT_NOTIFICATION, EnumUciGid.UWB_SNIFFER_GID.value,
+                   EnumSnifferOid.SNIFFER_RESET_STATUS_NTF_OID.value,
+                   [EnumUciStatus.UCI_STATUS_REBOOT.value])
+
+    def transmit_uci_command(self, command):
+        gid, oid = command[0] & 0x0f, command[1] & 0x3f
+        self._push(EnumUciMessageType.UCI_MT_RESPONSE, gid, oid, [0])
+        self.armed = oid == EnumSnifferOid.SNIFFER_FAST_RX_MODE_OID.value
+
+    def receive_uci_message(self, timeout_ms, crc_enable):
+        if not self.queue and self.armed and self.frames:
+            self.frames -= 1
+            self._push(EnumUciMessageType.UCI_MT_NOTIFICATION,
+                       EnumUciGid.FORTHINK_VENDOR_GID.value,
+                       EnumSnifferOid.SNIFFER_FAST_RX_MODE_OID.value,
+                       list(build_fast_rx_payload()))
+        if self.queue:
+            return UCIPortResult(EnumUCIPortStatus.UCI_PORT_STATUS_OK, self.queue.pop(0), True)
+        return UCIPortResult(EnumUCIPortStatus.UCI_PORT_STATUS_ERR_TIMEOUT, [], False)
+
+
+def test_fast_rx_rearms_when_quiet():
+    print('Fast RX is re-armed after a silence')
+    dongle = FakeDongle(frames_before_deaf=2, resets_to_recover=3)
+    app = SnifferDevice(dongle)
+    param = SnifferParam(channel=9)
+    output = io.StringIO()
+    seen = []
+    with contextlib.redirect_stdout(output):
+        status = app.sniffer_arm_fast_rx_mode(param).status
+        output.truncate(0)
+        for result in app.sniffer_fast_rx_notifications(param, rearm_timeouts=5):
+            seen.append('rearmed' if result is None else 'frame')
+            if seen.count('frame') == 4:
+                break
+    check('arming succeeds', status, EnumUciStatus.UCI_STATUS_OK)
+    check('frames come back', seen, ['frame'] * 2 + ['rearmed'] * 3 + ['frame'] * 2)
+    text = output.getvalue()
+    check('no error is printed', 'dbg/E' in text, False)
+    check('the silence is reported once', text.count('no traffic for'), 1)
+    check('the return is reported once', text.count('traffic again'), 1)
+
+
 def main():
-    for test in (test_fast_rx_fields, test_fast_rx_error_frame,
+    for test in (test_fast_rx_rearms_when_quiet,
+                 test_fast_rx_fields, test_fast_rx_error_frame,
                  test_timestamp_wrap_constant, test_pcap_global_header,
                  test_pcap_packet, test_pcap_tap_packet, test_pcap_file_is_readable,
                  test_tshark_dissects_output):

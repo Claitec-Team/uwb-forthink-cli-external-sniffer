@@ -32,16 +32,13 @@ from console_helper import log_i, log_e
 from forthink_uwb_dongle import (forthink_uwb_dongle, print_forthink_logo,
                                  scan_uwb_dongle_devices)
 
-from uci_defs import EnumUciMessageType, EnumUciStatus
+from uci_defs import EnumUciStatus
 from uci_sniffer_rx_rsp import get_trx_bitmap_str
 from SnifferDevice import SnifferDevice, SnifferParam
 
 FRAME_TYPES = {0: 'beacon', 1: 'data', 2: 'ack', 3: 'mac-cmd',
                5: 'multipurpose', 6: 'fragment', 7: 'extended'}
 ADDR_MODES = {0: 'none', 1: 'reserved', 2: 'short', 3: 'extended'}
-
-#  How long one read waits for a notification, a timeout is normal on quiet air
-READ_TIMEOUT_MS = 3000
 
 
 def describe_mac_header(payload):
@@ -95,20 +92,11 @@ def main(argv=None):
     # register and initialize sniffer Device (include UCI layer)
     sniffer_app = SnifferDevice(dongle.ft4222_device)
 
-    # hard reset UWB Device, activate the device
-    sniffer_app.device.hard_reset()
-    result = sniffer_app.wait_response(timeout_ms=200)
-    if result.status is not EnumUciStatus.UCI_STATUS_REBOOT:
-        log_e(": " + str(result.status))
-
     sniffer_param = SnifferParam(channel=args.channel)
     sniffer_param.set_sfd_id(args.sfd)
     sniffer_param.set_preamble_id(args.preamble)
 
-    sniffer_app.sniffer_cfg_ranging_app(sniffer_param.channel_id, sniffer_param.tx_power)
-    sniffer_app.sniffer_cfg_rx_mode(sniffer_param.preamble_id, sniffer_param.sfd_id)
-
-    result = sniffer_app.sniffer_start_fast_rx_mode()
+    result = sniffer_app.sniffer_arm_fast_rx_mode(sniffer_param)
     if result.status is not EnumUciStatus.UCI_STATUS_OK:
         sys.exit(f"Could not start fast RX mode: {result.status}")
 
@@ -120,10 +108,10 @@ def main(argv=None):
     last_device = None
     notifications = 0
     try:
-        while not args.count or notifications < args.count:
-            result = sniffer_app.sniffer_fast_rx_mode_run(READ_TIMEOUT_MS)
-            if result.message_type == EnumUciMessageType.UCI_MT_UNDEF:
-                continue    # nothing arrived within the read timeout
+        for result in sniffer_app.sniffer_fast_rx_notifications(sniffer_param):
+            if result is None:
+                last_device = None      # re-armed, the device clock started over
+                continue
 
             rx = result.uci_result
             rx_status = getattr(rx, 'rx_status', None)
@@ -155,6 +143,8 @@ def main(argv=None):
             print(f"#{notifications:<5d} +{host_gap} ms (host)  "
                   f"+{device_gap} ms (device)  {status_str:<26s}  {rssi}{detail}",
                   flush=True)
+            if args.count and notifications >= args.count:
+                break
     except KeyboardInterrupt:
         pass
     finally:

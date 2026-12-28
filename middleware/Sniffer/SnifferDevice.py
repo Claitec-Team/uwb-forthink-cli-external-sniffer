@@ -9,12 +9,19 @@
                        All rights reserved
 """
 
+import time
+
 from console_helper import *
 
 from SnifferRegionParams import *
 from uci_message import *
 from uci_defs import *
 from uci_layer import UCILayer
+
+FAST_RX_READ_TIMEOUT_MS = 3000
+
+#  Empty reads in a row before fast RX mode is re-armed, the vendor plugin's value.
+FAST_RX_REARM_TIMEOUTS = 5
 
 class SnifferParam():
 
@@ -158,16 +165,71 @@ class SnifferDevice(UCILayer):
 
     def sniffer_fast_rx_mode_run(self, timeout_ms=3000):
         '''
-            read the next frame notification pushed by the fast rx mode
+            read the next frame notification pushed by the fast rx mode, an empty
+            read is normal on quiet air and is not logged
         '''
-        return self.wait_response(timeout_ms=timeout_ms)
+        return self.wait_response(timeout_ms=timeout_ms, log_timeout=False)
+
+    def sniffer_arm_fast_rx_mode(self, param: SnifferParam):
+        '''
+            hard reset the device, configure it from param and start fast rx mode
+        '''
+        self.device.hard_reset()
+        result = self.wait_response(timeout_ms=200)
+        if result.status is not EnumUciStatus.UCI_STATUS_REBOOT:
+            log_e("no reboot status after the reset: " + str(result.status))
+        self.sniffer_cfg_ranging_app(param.channel_id, param.tx_power)
+        self.sniffer_cfg_rx_mode(param.preamble_id, param.sfd_id)
+        return self.sniffer_start_fast_rx_mode()
+
+    def sniffer_fast_rx_notifications(self, param: SnifferParam,
+                                      read_timeout_ms=FAST_RX_READ_TIMEOUT_MS,
+                                      rearm_timeouts=FAST_RX_REARM_TIMEOUTS):
+        '''
+            yield the notifications of a running fast rx mode, forever
+
+            After a long silence the device can stop receiving while it still
+            answers commands as if fast rx mode were active, so a deaf device looks
+            the same as quiet air. It is therefore re-armed after every
+            rearm_timeouts empty reads in a row. None is yielded when that happens,
+            because the reset also restarts the device timestamp.
+        '''
+        timeouts = 0
+        quiet_since = None      # set from the first re-arm until traffic is back
+        last_heard = time.monotonic()
+        while True:
+            result = self.sniffer_fast_rx_mode_run(read_timeout_ms)
+            if result.message_type != EnumUciMessageType.UCI_MT_UNDEF:
+                if quiet_since is not None:
+                    log_i(f"{time.strftime('%H:%M:%S')} traffic again after "
+                          f"{time.monotonic() - quiet_since:.0f} s")
+                    quiet_since = None
+                timeouts = 0
+                last_heard = time.monotonic()
+                yield result
+                continue
+
+            timeouts += 1
+            if timeouts < rearm_timeouts:
+                continue
+            timeouts = 0
+            if quiet_since is None:
+                quiet_since = last_heard
+                log_i(f"{time.strftime('%H:%M:%S')} no traffic for "
+                      f"{time.monotonic() - quiet_since:.0f} s, still listening "
+                      f"(re-arming the dongle until it is back)")
+            with log_muted():
+                status = self.sniffer_arm_fast_rx_mode(param).status
+            if status is not EnumUciStatus.UCI_STATUS_OK:
+                log_e(f"could not re-arm fast RX mode: {status}")
+            yield None
 
     def sniffer_stop_fast_rx_mode(self):
         '''
             stop sniffer fast rx mode, draining notifications still in flight first
         '''
         for _ in range(3):
-            self.wait_response(timeout_ms=2)
+            self.wait_response(timeout_ms=2, log_timeout=False)
         self.uci_sniffer_stop_fast_rx_mode()
 
         result = self.wait_response(timeout_ms=200)
