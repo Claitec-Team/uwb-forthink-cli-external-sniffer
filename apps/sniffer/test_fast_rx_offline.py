@@ -20,6 +20,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import unittest.mock
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 for _path in ('drivers', 'middleware/UCI', 'middleware/Sniffer'):
@@ -257,26 +258,28 @@ def test_tshark_dissects_output():
 
 class FakeDongle:
     '''
-        Answers the UCI commands and pushes frames, but after going deaf it stays
-        silent until a hard reset, like the real one has been seen to do.
+        Answers the UCI commands and hears the messages sent at on_air, on a simulated
+        clock. Like the real one, it goes deaf when its last reset is calibration_s old.
     '''
+    RESET_S = 0.032
 
-    def __init__(self, frames_before_deaf, resets_to_recover=1):
+    def __init__(self, on_air, calibration_s=8):
+        self.on_air = on_air
+        self.calibration_s = calibration_s
+        self.next_message = 0
+        self.now = 0.0
         self.queue = []
-        self.frames = frames_before_deaf
-        self.resets_to_recover = resets_to_recover
-        self.resets = 0
+        self.resets = []
         self.armed = False
 
     def _push(self, message_type, gid, oid, payload):
         self.queue.append(UciMessage(message_type, 0, gid, 0, oid, len(payload),
                                      payload).to_byte_stream())
 
-    def hard_reset(self):
-        self.resets += 1
+    def hard_reset(self, low_s=0.1, boot_s=0.1):
+        self.resets.append(self.now)
+        self.now += self.RESET_S
         self.armed = False
-        if self.resets > self.resets_to_recover:
-            self.frames = 2
         self.queue = []
         self._push(EnumUciMessageType.UCI_MT_NOTIFICATION, EnumUciGid.UWB_SNIFFER_GID.value,
                    EnumSnifferOid.SNIFFER_RESET_STATUS_NTF_OID.value,
@@ -288,41 +291,82 @@ class FakeDongle:
         self.armed = oid == EnumSnifferOid.SNIFFER_FAST_RX_MODE_OID.value
 
     def receive_uci_message(self, timeout_ms, crc_enable):
-        if not self.queue and self.armed and self.frames:
-            self.frames -= 1
-            self._push(EnumUciMessageType.UCI_MT_NOTIFICATION,
-                       EnumUciGid.FORTHINK_VENDOR_GID.value,
-                       EnumSnifferOid.SNIFFER_FAST_RX_MODE_OID.value,
-                       list(build_fast_rx_payload()))
         if self.queue:
             return UCIPortResult(EnumUCIPortStatus.UCI_PORT_STATUS_OK, self.queue.pop(0), True)
+        deadline = self.now + timeout_ms / 1000
+        while (self.next_message < len(self.on_air)
+               and self.on_air[self.next_message] <= deadline):
+            sent = self.on_air[self.next_message]
+            self.next_message += 1
+            if sent < self.now:
+                continue        # it was sent during the reset
+            if self.armed and sent - self.resets[-1] < self.calibration_s:
+                self.now = sent
+                self._push(EnumUciMessageType.UCI_MT_NOTIFICATION,
+                           EnumUciGid.FORTHINK_VENDOR_GID.value,
+                           EnumSnifferOid.SNIFFER_FAST_RX_MODE_OID.value,
+                           list(build_fast_rx_payload()))
+                return self.receive_uci_message(timeout_ms, crc_enable)
+        self.now = deadline
         return UCIPortResult(EnumUCIPortStatus.UCI_PORT_STATUS_ERR_TIMEOUT, [], False)
 
 
-def test_fast_rx_rearms_when_quiet():
-    print('Fast RX is re-armed after a silence')
-    dongle = FakeDongle(frames_before_deaf=2, resets_to_recover=3)
+def listen(on_air, seconds):
+    '''
+        Run the fast RX loop on a FakeDongle. Returns it, the number of messages that
+        came through and what was printed.
+    '''
+    dongle = FakeDongle(on_air)
     app = SnifferDevice(dongle)
     param = SnifferParam(channel=9)
     output = io.StringIO()
-    seen = []
-    with contextlib.redirect_stdout(output):
-        status = app.sniffer_arm_fast_rx_mode(param).status
+    heard = 0
+    with contextlib.redirect_stdout(output), \
+            unittest.mock.patch('time.monotonic', lambda: dongle.now):
+        app.sniffer_arm_fast_rx_mode(param)
         output.truncate(0)
-        for result in app.sniffer_fast_rx_notifications(param, rearm_timeouts=5):
-            seen.append('rearmed' if result is None else 'frame')
-            if seen.count('frame') == 4:
+        for result in app.sniffer_fast_rx_notifications(param):
+            heard += result is not None
+            if dongle.now > seconds:
                 break
-    check('arming succeeds', status, EnumUciStatus.UCI_STATUS_OK)
-    check('frames come back', seen, ['frame'] * 2 + ['rearmed'] * 3 + ['frame'] * 2)
-    text = output.getvalue()
+    return dongle, heard, output.getvalue()
+
+
+def ranging(start, end):
+    '''
+        Send times of a FiRa session: rounds of 6 messages, 2 ms apart, every 200 ms.
+    '''
+    rounds = int(round((end - start) / 0.2))
+    return [start + 0.1 + 0.2 * r + 0.002 * slot for r in range(rounds) for slot in range(6)]
+
+
+def test_fast_rx_recalibrates():
+    print('Fast RX renews the calibration without losing messages')
+    on_air = ranging(0, 120)
+    dongle, heard, text = listen(on_air, 125)
+    check('every message of a ranging session is heard', heard, len(on_air))
+    ages = [b - a for a, b in zip(dongle.resets, dongle.resets[1:])]
+    check('no calibration is older than 6.5 s', max(ages) <= 6.5, True)
+    check('nothing is printed about it', text, '')
+
+    print('Fast RX recalibrates with no gap to do it in')
+    on_air = [0.1 + 0.005 * n for n in range(24000)]
+    dongle, heard, text = listen(on_air, 120)
+    check('under 1 % is lost', heard > 0.99 * len(on_air), True)
+
+
+def test_fast_rx_reports_silence():
+    print('Fast RX keeps listening through a silence')
+    on_air = ranging(0, 20) + ranging(80, 100)
+    dongle, heard, text = listen(on_air, 105)
+    check('no message is lost when traffic is back', heard, len(on_air))
     check('no error is printed', 'dbg/E' in text, False)
     check('the silence is reported once', text.count('no traffic for'), 1)
-    check('the return is reported once', text.count('traffic again'), 1)
+    check('the return is reported once', text.count('traffic again after 60 s'), 1)
 
 
 def main():
-    for test in (test_fast_rx_rearms_when_quiet,
+    for test in (test_fast_rx_recalibrates, test_fast_rx_reports_silence,
                  test_fast_rx_fields, test_fast_rx_error_frame,
                  test_timestamp_wrap_constant, test_pcap_global_header,
                  test_pcap_packet, test_pcap_tap_packet, test_pcap_file_is_readable,

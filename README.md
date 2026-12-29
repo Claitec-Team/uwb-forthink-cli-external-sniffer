@@ -164,9 +164,10 @@ there is nothing to decode. Their timing and RSSI still show which device sent t
 Use this script rather than `1_sniffer_listener.py` for anything timing-related: the
 single-shot listener misses any frame that follows another by 2 ms.
 
-After 15 s without traffic, this script and `7_sniffer_decoder.py` report it once and
-re-arm the dongle every 15 s until frames are back, because a dongle that has gone
-deaf looks the same as quiet air.
+This script and `7_sniffer_decoder.py` reset the dongle every 5 s, in a gap between
+messages. Its receiver is calibrated by a reset and stops hearing frames when its
+temperature changes, within 20 s after a cold start. They also report once when there
+has been no traffic for 15 s, and when it is back.
 
 See [doc/uwb-capture-research.md](doc/uwb-capture-research.md) for the protocol
 details behind fast RX mode, how they were recovered, and the mistakes made along the

@@ -20,8 +20,16 @@ from uci_layer import UCILayer
 
 FAST_RX_READ_TIMEOUT_MS = 3000
 
-#  Empty reads in a row before fast RX mode is re-armed, the vendor plugin's value.
-FAST_RX_REARM_TIMEOUTS = 5
+#  The dongle calibrates its receiver when it is reset, and stops hearing frames once
+#  its temperature has moved away from that: 8 s after a cold start in the worst case
+#  seen. Resetting it more often than that is the only cure.
+RECALIBRATE_S = 5
+#  Quiet air to wait for before the reset, so that it falls between two ranging rounds,
+#  and how long to look for it before resetting anyway.
+RECALIBRATE_GAP_MS = 20
+RECALIBRATE_GAP_SEARCH_S = 1
+
+QUIET_REPORT_S = 15
 
 class SnifferParam():
 
@@ -172,9 +180,10 @@ class SnifferDevice(UCILayer):
 
     def sniffer_arm_fast_rx_mode(self, param: SnifferParam):
         '''
-            hard reset the device, configure it from param and start fast rx mode
+            hard reset the device, configure it from param and start fast rx mode,
+            which takes about 32 ms
         '''
-        self.device.hard_reset()
+        self.device.hard_reset(low_s=0.01, boot_s=0)
         result = self.wait_response(timeout_ms=200)
         if result.status is not EnumUciStatus.UCI_STATUS_REBOOT:
             log_e("no reboot status after the reset: " + str(result.status))
@@ -183,46 +192,46 @@ class SnifferDevice(UCILayer):
         return self.sniffer_start_fast_rx_mode()
 
     def sniffer_fast_rx_notifications(self, param: SnifferParam,
-                                      read_timeout_ms=FAST_RX_READ_TIMEOUT_MS,
-                                      rearm_timeouts=FAST_RX_REARM_TIMEOUTS):
+                                      read_timeout_ms=FAST_RX_READ_TIMEOUT_MS):
         '''
             yield the notifications of a running fast rx mode, forever
 
-            The device has been seen not receiving while it still answered commands
-            as if fast rx mode were active, so a deaf device looks the same as quiet
-            air. It is therefore re-armed after every rearm_timeouts empty reads in a
-            row. None is yielded when that happens,
-            because the reset also restarts the device timestamp.
+            The dongle is reset every RECALIBRATE_S to renew its calibration, in a gap
+            between messages if there is one. None is yielded when that happens, because
+            the reset also restarts the device timestamp.
         '''
-        timeouts = 0
-        quiet_since = None      # set from the first re-arm until traffic is back
-        last_heard = time.monotonic()
+        calibrated = last_heard = time.monotonic()
+        gap_search_since = None     # set while a reset is due and waiting for a gap
+        quiet_since = None          # set while there is no traffic
         while True:
-            result = self.sniffer_fast_rx_mode_run(read_timeout_ms)
-            if result.message_type != EnumUciMessageType.UCI_MT_UNDEF:
+            if gap_search_since is None and time.monotonic() - calibrated >= RECALIBRATE_S:
+                gap_search_since = time.monotonic()
+            searching = gap_search_since is not None
+            result = self.sniffer_fast_rx_mode_run(RECALIBRATE_GAP_MS if searching
+                                                   else read_timeout_ms)
+            now = time.monotonic()
+            heard = result.message_type != EnumUciMessageType.UCI_MT_UNDEF
+            if heard:
                 if quiet_since is not None:
                     log_i(f"{time.strftime('%H:%M:%S')} traffic again after "
-                          f"{time.monotonic() - quiet_since:.0f} s")
+                          f"{now - quiet_since:.0f} s")
                     quiet_since = None
-                timeouts = 0
-                last_heard = time.monotonic()
+                last_heard = now
                 yield result
-                continue
-
-            timeouts += 1
-            if timeouts < rearm_timeouts:
-                continue
-            timeouts = 0
-            if quiet_since is None:
+            elif quiet_since is None and now - last_heard >= QUIET_REPORT_S:
                 quiet_since = last_heard
                 log_i(f"{time.strftime('%H:%M:%S')} no traffic for "
-                      f"{time.monotonic() - quiet_since:.0f} s, still listening "
-                      f"(re-arming the dongle until it is back)")
-            with log_muted():
-                status = self.sniffer_arm_fast_rx_mode(param).status
-            if status is not EnumUciStatus.UCI_STATUS_OK:
-                log_e(f"could not re-arm fast RX mode: {status}")
-            yield None
+                      f"{now - quiet_since:.0f} s, still listening")
+
+            if searching and (not heard
+                              or now - gap_search_since >= RECALIBRATE_GAP_SEARCH_S):
+                with log_muted():
+                    status = self.sniffer_arm_fast_rx_mode(param).status
+                if status is not EnumUciStatus.UCI_STATUS_OK:
+                    log_e(f"could not restart fast RX mode: {status}")
+                calibrated = time.monotonic()
+                gap_search_since = None
+                yield None
 
     def sniffer_stop_fast_rx_mode(self):
         '''

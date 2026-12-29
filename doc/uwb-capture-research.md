@@ -261,9 +261,9 @@ reconfigures after **5** consecutive read timeouts (~15 s). In fast RX mode the
 device is *completely silent* until a frame arrives, so for a passive sniffer on
 quiet air that means resetting every 15 s and discarding the timestamp anchor each
 time. Default here is 20 timeouts (~60 s), and `--resync-timeouts 0` disables it.
-That applies to `4_uwb_capture.py`. `6_sniffer_listener_fast.py` and
-`7_sniffer_decoder.py` use the plugin's 5 timeouts, and the reset is not optional:
-see §8.9.
+That applies to `4_uwb_capture.py`, which therefore still loses frames when the
+dongle's temperature changes. `6_sniffer_listener_fast.py` and `7_sniffer_decoder.py`
+reset it every 5 s instead: see §8.9.
 
 **Logging.** `console_helper` gained `set_log_stream()` / `set_log_enabled()`. The
 vendor `log_*` functions `print()` to stdout, which would corrupt a pcap stream on
@@ -448,8 +448,9 @@ useful: the detections give the slot timing and show which device transmitted.
 ### 7.4 Other
 
 - **Frame loss** is a vendor-acknowledged issue in the dongle firmware/tool
-  ("frame loss during listening" in their release notes). This tool is no worse, but
-  no better either.
+  ("frame loss during listening" in their release notes). The part of it that is
+  caused by temperature is avoided (§8.9). About 1.5 % remains, mostly poll, response
+  and final messages.
 - **Encrypted payloads** need session keys this tool does not handle, and on the
   tested FiRa pair encryption could not be turned off (§7.3).
 - **One dongle cannot TX and RX simultaneously**, so there is no self-test loopback;
@@ -621,40 +622,64 @@ fact the controller polls every round. With a controlee present there are frames
 time for, one per round. Use fast RX mode (`4_uwb_capture.py`,
 `6_sniffer_listener_fast.py`) for anything timing-related.
 
-### 8.9 A quiet dongle is still listening — wrong
+### 8.9 A dongle that hears nothing is just listening to quiet air — wrong
 
 `6_sniffer_listener_fast.py` and `7_sniffer_decoder.py` used to start fast RX mode
-once and read for ever. On 2026-12-28 a decoder left running since boot had received
-nothing in 5 h, only read timeouts, with a FiRa session on air at -77 dBm. Resetting
-and re-arming the same dongle gave about 30 notifications per second at once.
+once and read for ever. Two failures followed on the same machine, both with a FiRa
+session of 30 messages per second on air at -77 dBm:
 
-A deaf dongle cannot be told apart from quiet air by asking it. What was measured, using
-an unused preamble code as silence:
+- 2026-12-28: a decoder running since boot had received nothing in 5 h.
+- 2026-12-29: a decoder started 5 min after boot was down to 27 % of the messages
+  after 4 min. Ranging rounds were cut short or missing altogether. RSSI, noise floor
+  and frequency offset were the same as in a healthy capture.
 
-- While fast RX mode is active, `CFG_RX_MODE` is refused with status `0xA5`, which is
-  not in `EnumUciStatus`. After 1, 12, 20 and 48 s of silence it is still refused, so
-  the mode never reports that it ended.
-- The RX timeout in `CFG_RX_MODE` is not the cause. With 50 ms, reception continues
-  across the 190 ms gaps between ranging rounds.
-- A full reset, configuration and start takes 0.22 s.
+**The cause is a change of temperature.** The dongle calibrates its receiver when it is
+reset, and loses frames once it has warmed up or cooled down from there. Both failures
+started within minutes of the machine being switched on after at least a night off. To reproduce
+them the chip spent 3 min without receiving, was armed once, and the controller logged
+every round it ran:
 
-So the lack of frames has to trigger the reset, as the vendor plugin does.
-`SnifferDevice.sniffer_fast_rx_notifications()` re-arms after 5 empty reads (15 s).
-Checked on hardware by stopping fast RX mode behind its back with traffic on air
-(frames were back 15.3 s later), and by switching the FiRa controller off for 35 s.
-
-**Silence alone does not explain it.** A reader that armed the dongle once and never
-reset it was tested by switching the controller off and on again. It heard the first
-frames after every silence:
-
-| Silence | Armed | Heard again |
+| Run | Chip before | Messages per second after arming |
 |---|---|---|
-| 52.7 s | with traffic on air | yes |
-| 41.0 s | during the silence | yes |
-| 482.6 s | before it, with traffic | yes |
-| 1982.9 s (33 min) | before it, with traffic | yes |
+| 1 | held in reset | 27 (0–10 s), 5 (10–20 s), 0 (20–50 s) |
+| 2 | idle, not in reset | 28 (0–4 s), 29 (4–8 s), 25 (8–12 s), 16 (12–17 s), 2 (17–21 s) |
 
-The re-arm does not depend on the cause, it only needs the reset to work.
+So the reset itself is not to blame. Run 2 was reset at 33 s, heard 30 per second again
+and started to lose messages once more at 85 s, still warming up. A dongle that had
+been receiving for a while before it was armed heard 94–101 % for 9 min.
+
+The chip does not report its temperature, so this is inferred. Its crystal agrees: it
+ran 1.9 ppm slow against the controller in the first seconds of run 1, and 3.5 to
+3.7 ppm slow in all the captures of a warm dongle.
+
+What does and does not help:
+
+- Only a hard reset brings it back. Stopping and starting fast RX mode, also with
+  `CFG_RX_MODE` and `CFG_RANGING_APP` in between, answers `UCI_STATUS_OK` and leaves
+  it at 0 messages.
+- The dongle does not report any of this. It keeps answering commands, and while fast
+  RX mode is active it refuses `CFG_RX_MODE` with status `0xA5`, which is not in
+  `EnumUciStatus`.
+- `hard_reset()` used to take 200 ms of fixed waits. A 10 ms pulse and waiting for the
+  reboot notification, which comes after 7 ms, brings reset, configuration and start
+  down to 32 ms (12 of 12 worked, and as many with 2 ms and 0.5 ms pulses).
+
+So `SnifferDevice.sniffer_fast_rx_notifications()` resets the dongle every 5 s, after
+20 ms of quiet air. A FiRa round leaves 188 ms, so no message is lost. If there is no
+such gap within 1 s it resets anyway.
+
+Checked from the same cold start: in 150 s and 28 resets, `7_sniffer_decoder.py` heard
+750 of 750 control messages and 727 of 750 polls, as many as a warm dongle. The
+controlee was off in that test, so there were only two messages per round.
+
+What was suspected first, and ruled out:
+
+- **Silence.** A dongle armed once, with the controller switched off and on again,
+  heard the first frames after 41 s, 53 s, 8 min and 33 min.
+- **A slow reader.** The dongle queues about 50 notifications. After 5 s and 60 s
+  without reading them it carried on at full rate.
+- **The RX timeout in `CFG_RX_MODE`.** With 50 ms, reception continues across the
+  190 ms gaps between ranging rounds.
 
 ### 8.10 Small ones
 
@@ -692,9 +717,8 @@ The re-arm does not depend on the cause, it only needs the reset to work.
 
 ## 10. Open questions
 
-- What made the dongle deaf (§8.9)? Not a silence of up to 33 min. The decoder that
-  was deaf had started 6 s after the machine booted and had not received a single frame
-  since, so a bad start right after power-up is the main suspect. Untested.
+- What exactly drifts with temperature (§8.9), and does the regular RX mode suffer from
+  it too? Only the effect on fast RX mode was measured.
 - What do radio presets **0x00** and **0x02** configure? Both fail every frame of a
   channel 9 / code 10 / SFD 2 / 6.81 Mbps BPRF transmitter, so not the same profile
   with an STS (§7.3). A different data rate or PHR mode is the likely difference. If

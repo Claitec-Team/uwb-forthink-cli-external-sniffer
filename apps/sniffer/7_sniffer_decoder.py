@@ -169,7 +169,7 @@ def main(argv=None):
     try:
         for result in sniffer_app.sniffer_fast_rx_notifications(sniffer_param):
             if result is None:
-                last_ts = None      # re-armed, the device clock started over
+                last_ts = None      # recalibrated, the device clock started over
                 continue
             rx = result.uci_result
             if getattr(rx, 'rx_status', None) is None:
