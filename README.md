@@ -60,6 +60,13 @@ The sniffer_listener_sequence example shows how to use the sniffer to listen int
 
  - `apps\sniffer\3_sniffer_listener_sequence`, When the example runs, it listens for a series of UWB frames based on pre-configured sequence information. You can control the interval between frames and the timeout time of each frame.
 
+### 2.4 sniffer_listener_fast
+The sniffer_listener_fast example listens like sniffer_listener, but in fast rx mode: the device receives on its own and sends one notification per frame, instead of one command per frame. Use it for ranging traffic, where frames are 2 ms apart. sniffer_listener misses most of them, because it has to start the receiver again after each frame.
+
+ - `apps\sniffer\4_sniffer_listener_fast`, when the example is running, it prints one line per frame, with the time since the previous one, the RSSI, the reception status and the payload. The parameters are the ones of sniffer_listener.
+
+In this mode the device stops hearing frames when its temperature changes, within seconds after a cold start, and only a reset cures it. `sniffer_fast_rx_listen()` therefore resets it every 5 s. This takes about 30 ms and is done in a gap between frames if there is one.
+
 ## 3. drivers
 
 The hardware driver interface to operate the UWB hardware. The UWB Dongle use the FT4222h to support the 6-wire SPI FiRa-UCI.

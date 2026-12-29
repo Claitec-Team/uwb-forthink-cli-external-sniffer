@@ -106,4 +106,22 @@ def uci_sniffer_get_payload_rsp_callback(gid: int, oid: int, payload: list[int])
     return UciRspNtfResult(EnumUciMessageType.UCI_MT_RESPONSE, gid, oid, rx_payload.status, rx_payload)
 
 
+def uci_sniffer_fast_rx_mode_rsp_callback(gid: int, oid: int, payload: list[int]):
+    '''
+        GID OID: 0x4A 0x3A
+    '''
+    status = EnumUciStatus(payload[0])
+    log_i(f"SNIFFER_FAST_RX_MODE_RSP: Status: {status.name}")
+    return UciRspNtfResult(EnumUciMessageType.UCI_MT_RESPONSE, gid, oid, status)
+
+
+def uci_sniffer_fast_rx_mode_ntf_callback(gid: int, oid: int, payload: list[int]):
+    '''
+        GID OID: 0x6A 0x3A, one notification per received UWB frame
+    '''
+    rx_result = SnifferFastRxResult.from_bytes(payload)
+    return UciRspNtfResult(EnumUciMessageType.UCI_MT_NOTIFICATION, gid, oid,
+                           rx_result.status, rx_result)
+
+
 # @}

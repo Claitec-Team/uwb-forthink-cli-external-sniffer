@@ -27,6 +27,9 @@ class UCILayer():
         self.register_response_callback(EnumUciGid.UWB_SNIFFER_GID.value, EnumSnifferOid.SNIFFER_GET_RANGING_STATUS_OID.value, uci_sniffer_get_ranging_status_rsp_callback)
         self.register_response_callback(EnumUciGid.UWB_SNIFFER_GID.value, EnumSnifferOid.SNIFFER_GET_RANGING_RESULT_OID.value, uci_sniffer_get_ranging_result_rsp_callback)
         self.register_response_callback(EnumUciGid.UWB_SNIFFER_GID.value, EnumSnifferOid.SNIFFER_GET_PAYLOAD_OID.value, uci_sniffer_get_payload_rsp_callback)
+        ## 0xA - forthink vendor group
+        self.register_response_callback(EnumUciGid.FORTHINK_VENDOR_GID.value, EnumSnifferOid.SNIFFER_FAST_RX_MODE_OID.value, uci_sniffer_fast_rx_mode_rsp_callback)
+        self.register_notification_callback(EnumUciGid.FORTHINK_VENDOR_GID.value, EnumSnifferOid.SNIFFER_FAST_RX_MODE_OID.value, uci_sniffer_fast_rx_mode_ntf_callback)
         
 
     def register_response_callback(self, gid: int, oid: int, callback):
@@ -44,7 +47,7 @@ class UCILayer():
         index = gid * 256 + oid
         self.ntf_callback_table[index] = callback
 
-    def wait_response(self, timeout_ms=200, crc_enabled=False):
+    def wait_response(self, timeout_ms=200, crc_enabled=False, log_timeout=True):
         result = self.device.receive_uci_message(timeout_ms, crc_enabled)
         rsp_ntf_result = UciRspNtfResult(EnumUciMessageType.UCI_MT_UNDEF, 0, 0, EnumUciStatus.UCI_STATUS_FAILED, [])
         if result.status == EnumUCIPortStatus.UCI_PORT_STATUS_OK:
@@ -69,7 +72,7 @@ class UCILayer():
                     return UciRspNtfResult(msg.message_type, msg.gid, msg.oid, EnumUciStatus.UCI_STATUS_UNKNOWN)
             else:
                 log_e("UCI Layer: invalid message received!")
-        else:
+        elif log_timeout or result.status != EnumUCIPortStatus.UCI_PORT_STATUS_ERR_TIMEOUT:
             log_e(f"UCI Layer: wait response failed, status: {result.status.name}")
         return rsp_ntf_result
 
@@ -98,6 +101,11 @@ class UCILayer():
                             EnumSnifferOid.SNIFFER_START_RX_MODE_OID.value, 0, [])
         return self.device.transmit_uci_command(msg.to_byte_stream())
     
+    def uci_sniffer_start_fast_rx_mode(self):
+        msg = UciMessage(EnumUciMessageType.UCI_MT_COMMAND, 0, EnumUciGid.FORTHINK_VENDOR_GID.value, 0,
+                            EnumSnifferOid.SNIFFER_FAST_RX_MODE_OID.value, 2, [0, 1])
+        return self.device.transmit_uci_command(msg.to_byte_stream())
+
     def uci_sniffer_cfg_tx_mode(self, cfg: list[int]):
         buf = []
         buf += cfg

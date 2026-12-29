@@ -126,14 +126,14 @@ class Ft4222hDevice(UCIDevice):
     def set_cs_n(self, gpio_level: bool) -> None:
         self.ftdi_gpio_interface.gpio_Write(ft4222.Port.P2, value=gpio_level)
 
-    def hard_reset(self) -> None:
+    def hard_reset(self, low_s=0.1, boot_s=0.1) -> None:
         #put RST_N to low
         self.set_rst_n(False)
-        #wait 100ms
-        time.sleep(0.1)
+        time.sleep(low_s)
         #set RST_N to high (release device)
         self.set_rst_n(True)
-        time.sleep(0.1)
+        #not needed by a caller that waits for the reboot status notification
+        time.sleep(boot_s)
 
     def wait_for_gpio(self, pin: EnumFtdiGpio, gpio_level: bool, timeout_ms=0):
             if pin == EnumFtdiGpio.FTDI_GPIO_RDY_N:

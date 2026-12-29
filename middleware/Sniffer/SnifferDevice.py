@@ -9,12 +9,25 @@
                        All rights reserved
 """
 
+import contextlib
+import io
+import time
+
 from console_helper import *
 
 from SnifferRegionParams import *
 from uci_message import *
 from uci_defs import *
 from uci_layer import UCILayer
+
+# In fast rx mode the device stops hearing frames when its temperature changes: started cold,
+# it loses them after 8 s and hears none after 20 s, without any error. It calibrates its
+# receiver when it is reset, and only resetting it again before that avoids it.
+RECALIBRATE_S = 5
+# quiet time to wait for before the reset, so that it does not cut a ranging round, and how
+# long to look for it before resetting anyway
+RECALIBRATE_GAP_MS = 20
+RECALIBRATE_GAP_SEARCH_S = 1
 
 class SnifferParam():
 
@@ -136,6 +149,56 @@ class SnifferDevice(UCILayer):
         result = self.wait_response(timeout_ms=17000)
 
         return result
+
+    def sniffer_start_fast_rx_mode(self, param: SnifferParam):
+        '''
+            hard reset the device, config it and start fast rx mode, which takes about 30ms,
+            until the next reset it sends one notification for each frame on its own
+        '''
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):    # it runs every few seconds, print only errors
+            self.device.hard_reset(low_s=0.01, boot_s=0)
+            result = self.wait_response(timeout_ms=200)
+            if result.status is not EnumUciStatus.UCI_STATUS_REBOOT:
+                log_e("Error: " + str(result.status))
+            self.sniffer_cfg_ranging_app(param.channel_id, param.tx_power)
+            self.sniffer_cfg_rx_mode(param.preamble_id, param.sfd_id)
+            self.uci_sniffer_start_fast_rx_mode()
+            result = self.wait_response(timeout_ms=200)
+            if result.status != EnumUciStatus.UCI_STATUS_OK.value:
+                log_e("Error: " + str(result.status))
+        if '[dbg/E]' in output.getvalue():
+            print(output.getvalue(), end='')
+
+    def sniffer_fast_rx_listen(self, param: SnifferParam):
+        '''
+            start fast rx mode and yield one result per frame, forever
+
+            The device is reset every RECALIBRATE_S to keep it calibrated, in a gap between
+            frames if there is one. That restarts its timestamp, so None is yielded after it.
+        '''
+        self.sniffer_start_fast_rx_mode(param)
+        reset_at = time.monotonic() + RECALIBRATE_S
+        reset_deadline = None       # set by the first frame after reset_at
+        while True:
+            now = time.monotonic()
+            if reset_deadline is None and now >= reset_at:
+                reset_deadline = now + RECALIBRATE_GAP_SEARCH_S
+            if reset_deadline is None:
+                # look for the gap right after a frame, when the next one is furthest away
+                timeout_ms = round((reset_at + RECALIBRATE_GAP_SEARCH_S - now) * 1000)
+            else:
+                timeout_ms = RECALIBRATE_GAP_MS
+            result = self.wait_response(timeout_ms=timeout_ms, log_timeout=False)
+            quiet = result.message_type == EnumUciMessageType.UCI_MT_UNDEF
+            if isinstance(result.uci_result, SnifferFastRxResult):
+                yield result
+
+            if quiet or (reset_deadline is not None and time.monotonic() >= reset_deadline):
+                self.sniffer_start_fast_rx_mode(param)
+                reset_at = time.monotonic() + RECALIBRATE_S
+                reset_deadline = None
+                yield None
 
     def sniffer_cfg_tx_mode(self, preamble_id: int, sfd_id: int, tx_num: int, tx_interval: int):
         '''

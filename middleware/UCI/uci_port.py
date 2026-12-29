@@ -58,7 +58,7 @@ class UCIDevice(ABC):
         pass
 
     @abstractmethod
-    def hard_reset(self):
+    def hard_reset(self, low_s=0.1, boot_s=0.1):
         pass
 
     @abstractmethod

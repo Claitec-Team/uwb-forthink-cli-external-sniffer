@@ -173,6 +173,9 @@ class EnumSnifferOid(IntEnum):
     SNIFFER_GET_FIRST_PATH_INFO_OID = 0x39
     SNIFFER_STORE_RANGING_APP_SETTINGS_OID = 0x3A
     SNIFFER_CLEAR_RANGING_APP_SETTINGS_OID = 0x3B
+
+    # On FORTHINK_VENDOR_GID (0x0A), so the value can repeat one of the sniffer group
+    SNIFFER_FAST_RX_MODE_OID = 0x3A
     
     
 class InvalidFormatError(Exception):
