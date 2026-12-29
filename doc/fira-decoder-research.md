@@ -239,7 +239,7 @@ SP0 would need different firmware or a vendor-supplied SP0 / PDoA-1 configuratio
 
 - **STM32H5 project (`~/aio/stm32h5`).** It drives the QM35 over SPI, so the FiRa MAC and
   the nonce stay in the QM firmware. It sends the same frames the sniffer already sees.
-- **DW3000 driver SDK (`~/aio/DW3_QM33_SDK/Drivers/API`).** It has no FiRa MAC. It
+- **DW3000 driver SDK (`~/aio/qm33/DW3_QM33_SDK/Drivers/API`).** It has no FiRa MAC. It
   provides `dwt_do_aes`, `dwt_configure_aes`, `dwt_configurestskey` /
   `dwt_configurestsiv` and the STS modes OFF, 1, 2, ND and SDC, which is enough raw
   material to build SP0 data frames, but its 802.15.4 helper is a fixed SS-TWR AES

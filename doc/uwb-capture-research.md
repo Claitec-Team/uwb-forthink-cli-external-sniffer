@@ -365,7 +365,7 @@ clock, which is the 2400 RSTU slot:
 The sender column is measured. The two devices were at different distances, so RSSI
 tells them apart. The message names for slots 0–4 come from the FiRa deferred DS-TWR
 layout (FiRa MAC 2.0 §5.9), which
-`~/aio/DW3_QM33_SDK/QM33_QM35825_Interop_Investigation.md` §7.1 maps out from the
+`~/aio/qm33/DW3_QM33_SDK/QM33_QM35825_Interop_Investigation.md` §7.1 maps out from the
 device side. Slot 5 is not in that table; "result report" is a guess from the
 `rrrm` round-control flag.
 
