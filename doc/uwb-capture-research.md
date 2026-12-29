@@ -672,6 +672,19 @@ Checked from the same cold start: in 150 s and 28 resets, `7_sniffer_decoder.py`
 750 of 750 control messages and 727 of 750 polls, as many as a warm dongle. The
 controlee was off in that test, so there were only two messages per round.
 
+**The other Forthink tools have the same problem**, since it is in the dongle:
+
+- `python-sniffer`, where this repository comes from. Its listener resets the dongle
+  once and then sends one `START_RX_MODE` per frame. Started cold (one run), it heard
+  every control message for 5 s and then nothing, until a hard reset.
+  `1_sniffer_listener.py` here is that same script.
+- `uwb-sniffer-wireshark` 0.0.3 resets only after 5 empty 3 s reads in a row, and any
+  message restarts that count. A deaf dongle comes back after 15 s, one that loses
+  part of the messages does not. Read from its bytecode, not measured.
+- `forthink_uwb_sniffer_tool` 1.0.6 does the same in IEEE mode, after 1000 empty reads
+  of 2 ms. In FiRa and CCC mode it resets once, at the start. Read from its bytecode
+  too.
+
 What was suspected first, and ruled out:
 
 - **Silence.** A dongle armed once, with the controller switched off and on again,
@@ -717,8 +730,8 @@ What was suspected first, and ruled out:
 
 ## 10. Open questions
 
-- What exactly drifts with temperature (§8.9), and does the regular RX mode suffer from
-  it too? Only the effect on fast RX mode was measured.
+- What exactly drifts with temperature (§8.9)? And does the ranging sequence mode
+  (`SNIFFER_START_RANGING`) suffer from it too? It was not measured.
 - What do radio presets **0x00** and **0x02** configure? Both fail every frame of a
   channel 9 / code 10 / SFD 2 / 6.81 Mbps BPRF transmitter, so not the same profile
   with an STS (§7.3). A different data rate or PHR mode is the likely difference. If
