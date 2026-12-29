@@ -670,20 +670,34 @@ such gap within 1 s it resets anyway.
 
 Checked from the same cold start: in 150 s and 28 resets, `7_sniffer_decoder.py` heard
 750 of 750 control messages and 727 of 750 polls, as many as a warm dongle. The
-controlee was off in that test, so there were only two messages per round.
+controlee was off in that test, so there were only two messages per round. With it on,
+another cold start gave 96 to 98 % of all six messages in every 10 s of the first 90.
 
-**The other Forthink tools have the same problem**, since it is in the dongle:
+**Only fast RX mode does this.** The single-shot mode of `1_sniffer_listener.py`, one
+`START_RX_MODE` per frame, does not need the resets. The original script from
+`python-sniffer` was run from the same cold start, with a single reset at the beginning:
 
-- `python-sniffer`, where this repository comes from. Its listener resets the dongle
-  once and then sends one `START_RX_MODE` per frame. Started cold (one run), it heard
-  every control message for 5 s and then nothing, until a hard reset.
-  `1_sniffer_listener.py` here is that same script.
-- `uwb-sniffer-wireshark` 0.0.3 resets only after 5 empty 3 s reads in a row, and any
-  message restarts that count. A deaf dongle comes back after 15 s, one that loses
-  part of the messages does not. Read from its bytecode, not measured.
-- `forthink_uwb_sniffer_tool` 1.0.6 does the same in IEEE mode, after 1000 empty reads
-  of 2 ms. In FiRa and CCC mode it resets once, at the start. Read from its bytecode
-  too.
+| Run | Traffic | Heard |
+|---|---|---|
+| 30 s | 1 frame per round within its reach | 149 of 150 |
+| 90 s | 2 frames per round within its reach | 876 of 900 |
+| 90 s | 2 frames per round within its reach | 891 of 900 |
+
+Fast RX mode, armed once from the same start 5 min later, was down to 9 per second
+after 20 s and then to 0. One earlier run of a separate test script did go silent in
+single-shot mode after 5 s, until a hard reset. It was not reproduced or explained.
+Single-shot mode still misses most of a round (§8.8), so it is not a way around this.
+
+What that means for the official Forthink tools:
+
+- `python-sniffer`, where this repository comes from, has no fast RX mode, so it is not
+  affected.
+- `uwb-sniffer-wireshark` 0.0.3 uses it. It resets only after 5 empty 3 s reads in a
+  row, and any message restarts that count. A deaf dongle comes back after 15 s, one
+  that loses part of the messages does not. Read from its bytecode, not measured.
+- `forthink_uwb_sniffer_tool` 1.0.6 uses it in IEEE mode, and resets after 1000 empty
+  reads of 2 ms in a row. FiRa and CCC mode use the ranging sequence instead, which was
+  not measured. Read from its bytecode too.
 
 What was suspected first, and ruled out:
 
